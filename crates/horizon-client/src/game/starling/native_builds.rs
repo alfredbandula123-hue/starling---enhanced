@@ -67,8 +67,18 @@ const SHOWN: usize = 4;
 /// with one button. (Not in native_hooks.rs, which keeps no `cfg`.)
 const ID: &str = "starling-native-builds";
 
-// The hosted build service and prebuilt libraries currently target ARM64 only.
+// Legacy whole-game builds and prebuilt libraries are ARM64 only.
 const SERVICE_SUPPORTED: bool = cfg!(target_arch = "aarch64");
+
+/// ARMv7 can use the per-mod store when this APK loads native libraries.
+fn STORE_SUPPORTED() -> bool {
+    cfg!(any(target_arch = "aarch64", target_arch = "arm")) && loads_store_builds()
+}
+
+/// Either the legacy service or the per-mod store is available.
+fn NATIVE_MODS_SUPPORTED() -> bool {
+    SERVICE_SUPPORTED || STORE_SUPPORTED()
+}
 fn unsupported() -> String {
     horizon_client::lang::tr("starling.native_builds.arm64_only", &[])
 }
@@ -1353,9 +1363,7 @@ fn wait_on_github(
 /// This version's game compiled with the folder's mods on the build service, or on GitHub's machines
 /// through it, downloaded and chosen for the next start: the folder's name.
 fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String, String> {
-    if !SERVICE_SUPPORTED {
-        return Err(unsupported());
-    }
+  
     let say = |text: String| {
         let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
         s.status = text;
@@ -1385,7 +1393,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
     let mut asked = 0u32;
     // Compile v2: a library per mod from the store, when this APK plays one; else (or when the
     // store can't play these mods) the whole game with them, as before.
-    if own_service && loads_store_builds() {
+    if loads_store_builds() {
         match compile_from_store(&server, &agent, shared, &mut asked)? {
             FromStore::Built => return Ok(NATIVE_LIBS.to_owned()),
             // The whole-game Compile builds no game made of libraries: sent there, one mod the
@@ -1393,6 +1401,9 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
             // (2026-11-20). The player turns that one off instead.
             FromStore::NotHere(why) => return Err(why),
         }
+    }
+   if !SERVICE_SUPPORTED {
+        return Err(unsupported());
     }
     // The machine that builds sleeps until it is asked: the gateway says so while it wakes.
     let (job, repo) = loop {
@@ -1496,7 +1507,7 @@ impl Game<'_> {
     pub(super) fn offer_compile(&mut self) {
         for row in &mut self.settings.mods.installed {
             if row.problem.as_deref() == Some(horizon_client::mod_list::NOT_BUILT) {
-                if !SERVICE_SUPPORTED {
+                if !native_mods_supported() {
                     row.problem = Some(unsupported());
                     row.native = None;
                     continue;
@@ -1516,7 +1527,7 @@ impl Game<'_> {
     /// that build still loads, whether the native mods turned on are the ones in it, and the
     /// buttons for each. None without native mods, a build or a chosen one.
     fn native_game(&self) -> Option<NativeGame> {
-        if !SERVICE_SUPPORTED {
+        if !native_mods_supported() {
             return None;
         }
         let (version, _) = crate::android::app_version()?;
@@ -1637,7 +1648,7 @@ impl Game<'_> {
     /// build. Another set waits for a Compile, which the page offers.
     pub(super) fn native_mod_toggled(&mut self, i: usize) {
         let mods = &self.settings.mods;
-        if !SERVICE_SUPPORTED || !mods.installed.get(i).is_some_and(|m| m.native.is_some()) {
+        if !native_mods_supported() || !mods.installed.get(i).is_some_and(|m| m.native.is_some()) {
             return;
         }
         let any_on = mods
@@ -1922,7 +1933,7 @@ impl Game<'_> {
                 );
                 // Compile v2 (`compile`): with Starling's own service and an APK that plays a
                 // library per mod, each comes from the mod store, built once for this game.
-                let how = if custom_host.is_none() && loads_store_builds() {
+                let how = if loads_store_builds() {
                     format!(
                         "Starling downloads a library of each native mod turned on, made for \
                          this game, from its mod store; {server} compiles the ones the store \

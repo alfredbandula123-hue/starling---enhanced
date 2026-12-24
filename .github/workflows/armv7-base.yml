@@ -1,0 +1,81 @@
+name: ARMv7 Base Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Starling for ARMv7
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      ABI: armeabi-v7a
+      PROFILE: fast
+
+    steps:
+      - name: Checkout Sunrise-ARMv7
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" \
+            "platforms;android-36" \
+            "ndk;28.2.13676358" > /dev/null
+
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install Rust ARMv7 toolchain
+        run: |
+          bash tools/ci/rustup_install.sh \
+            --profile minimal \
+            --component rust-src \
+            --target armv7-linux-androideabi
+
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - name: Prepare native Android libraries
+        run: |
+          python3 tools/android_native_sdk.py prepare
+
+      - name: Build ARMv7 game library
+        env:
+          RUSTFLAGS: -C prefer-dynamic
+        run: |
+          python3 packaging/android/build_apk.py \
+            --abi armeabi-v7a \
+            --profile "$PROFILE" \
+            --library-only
+
+      - name: Collect ARMv7 libraries
+        run: |
+          mkdir -p "$RUNNER_TEMP/armv7-libraries"
+
+          find target/armv7-linux-androideabi/fast \
+            -type f -name '*.so' \
+            -exec cp {} "$RUNNER_TEMP/armv7-libraries/" \;
+
+          ls -lh "$RUNNER_TEMP/armv7-libraries"
+
+      - name: Upload ARMv7 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: starling-armv7-base
+          path: ${{ runner.temp }}/armv7-libraries/
+          if-no-files-found: error
+          retention-days: 14

@@ -602,6 +602,7 @@ pub struct Streaming {
     mesh_columns_scratch: Vec<((i32, i32), SectionMask)>,
     sequence: u64,
     pub center: (i32, i32),
+    pub movement_direction: (f32, f32),
     /// The view distance around `center`; below 0, no area there (a dedicated
     /// server nobody is on).
     pub radius: i32,
@@ -1241,6 +1242,7 @@ impl Streaming {
             mesh_columns_scratch: Vec::new(),
             sequence: 0,
             center: (0, 0),
+            movement_direction: (0.0, 0.0),
             radius: 8,
             forced: HashSet::new(),
             commanded: HashSet::new(),
@@ -1574,7 +1576,18 @@ impl Streaming {
     }
     /// The order jobs around the player run in, lowest first.
     fn distance(&self, x: i32, z: i32) -> i64 {
-        self.ranges().priority(x, z)
+        let base_priority = self.ranges().priority(x, z);
+
+        let (dir_x, dir_z) = self.movement_direction;
+
+        let dx = (x - self.center.0) as f32;
+        let dz = (z - self.center.1) as f32;
+
+        let forward_distance = dx * dir_x + dz * dir_z;
+
+        let boost = (forward_distance.max(0.0) * 8.0) as i64;
+
+        base_priority - boost
     }
     /// The 3x3 a light job reads: the finished columns, and for a neighbour
     /// that will not finish (past the area), its decorated proto chunk, as

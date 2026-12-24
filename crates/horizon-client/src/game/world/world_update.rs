@@ -185,6 +185,17 @@ impl Game<'_> {
                 (p.position.x.floor() as i32) >> 4,
                 (p.position.z.floor() as i32) >> 4,
             );
+
+            let horizontal_speed = p.velocity.x.hypot(p.velocity.z);
+
+            self.streaming.movement_direction = if horizontal_speed > 0.05 {
+                (
+                    p.velocity.x / horizontal_speed,
+                    p.velocity.z / horizontal_speed,
+                )
+            } else {
+                (0.0, 0.0)
+            };
         }
         horizon_client::spans::time("tick_pregen", || self.tick_pregen());
         // A headless game has nothing to draw sections with: like a server's, they aren't
