@@ -71,13 +71,13 @@ const ID: &str = "starling-native-builds";
 const SERVICE_SUPPORTED: bool = cfg!(target_arch = "aarch64");
 
 /// ARMv7 can use the per-mod store when this APK loads native libraries.
-fn STORE_SUPPORTED() -> bool {
+fn store_supported() -> bool {
     cfg!(any(target_arch = "aarch64", target_arch = "arm")) && loads_store_builds()
 }
 
 /// Either the legacy service or the per-mod store is available.
-fn NATIVE_MODS_SUPPORTED() -> bool {
-    SERVICE_SUPPORTED || STORE_SUPPORTED()
+fn native_mods_supported() -> bool {
+    SERVICE_SUPPORTED || store_supported()
 }
 fn unsupported() -> String {
     horizon_client::lang::tr("starling.native_builds.arm64_only", &[])
