@@ -190,8 +190,8 @@ impl Game<'_> {
 
             self.streaming.movement_direction = if horizontal_speed > 0.05 {
                 (
-                    p.velocity.x / horizontal_speed,
-                    p.velocity.z / horizontal_speed,
+                    (p.velocity.x / horizontal_speed) as f32,
+                    (p.velocity.z / horizontal_speed) as f32,
                 )
             } else {
                 (0.0, 0.0)
