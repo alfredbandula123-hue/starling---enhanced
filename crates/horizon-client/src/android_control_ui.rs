@@ -26,6 +26,8 @@ pub struct TouchUi {
     /// GUI-space offset below the title screen account button; zero in game.
     pub utility_offset_y: f32,
     pub hub_visible: bool,
+    /// Whether the floating control hub trigger should be shown on the current screen.
+    pub hub_trigger_visible: bool,
     /// Options' pauseOnLostFocus, as the game has it: the Recommended tab's "Pause in the
     /// Background" row.
     pub pause_in_background: bool,
@@ -101,6 +103,7 @@ impl Default for TouchUi {
         Self {
             utility_offset_y: 0.,
             hub_visible: true,
+            hub_trigger_visible: true,
             pause_in_background: true,
             expanded: false,
             floating_menu: false,
@@ -1784,6 +1787,11 @@ impl TouchUi {
             self.floating_drag = None;
             return None;
         }
+        if !self.hub_trigger_visible {
+            self.floating_menu = false;
+            self.floating_drag = None;
+            return None;
+        }
         self.pointer_off = !settings.virtual_mouse_enabled;
         let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
         let (w, h) = (ui.w, ui.h);
@@ -1806,10 +1814,10 @@ impl TouchUi {
             )
         } else {
             (
-                3.0 * gui_unit,
-                (3.0 + self.utility_offset_y) * gui_unit,
-                33.0 * gui_unit,
-                20.0 * gui_unit,
+                8.0 * gui_unit,
+                8.0 * gui_unit,
+                48.0 * gui_unit,
+                42.0 * gui_unit,
             )
         };
         let btn_rect = [btn_x, btn_y, btn_w, btn_h];
@@ -1867,7 +1875,7 @@ impl TouchUi {
             }
         }
 
-        if phase == TouchPhase::Started && inside(btn_rect) {
+        if self.hub_trigger_visible && phase == TouchPhase::Started && inside(btn_rect) {
             self.floating_drag = Some((id, [p[0] - btn_x, p[1] - btn_y], false));
             return Some(InGameMenuAction::Close);
         }
@@ -2764,7 +2772,7 @@ impl TouchUi {
             return;
         }
         let hud_scale = crate::android_controls::current_hud_opacity_scale();
-        if hud_scale <= 0.001 && !self.floating_menu {
+        if hud_scale <= 0.001 && !self.floating_menu && !self.hub_trigger_visible {
             return;
         }
         let mut ui = Ui::mobile(a, b, (0.0, 0.0));
@@ -2785,21 +2793,19 @@ impl TouchUi {
         let text_c = theme.text_primary;
         let muted_c = theme.text_muted;
         let danger_c = theme.danger;
-
-        let bubble_alpha = if self.floating_menu {
-            1.0
+        let bubble_alpha = if !self.hub_trigger_visible {
+            0.0
         } else {
-            hud_scale.clamp(0.0, 1.0)
+            1.0
         };
-
         if bubble_alpha > 0.001 {
             let gui_unit = ui.batch.scale / ui.density;
             let (bx, by, bw, bh) = if settings.control_style == ControlStyle::Mcpe {
                 (
-                    3.0 * gui_unit,
-                    (3.0 + self.utility_offset_y) * gui_unit,
-                    33.0 * gui_unit,
-                    20.0 * gui_unit,
+                    8.0 * gui_unit,
+                    8.0 * gui_unit,
+                    48.0 * gui_unit,
+                    42.0 * gui_unit,
                 )
             } else {
                 let (bw, bh) = (48.0, 42.0);
@@ -2831,43 +2837,33 @@ impl TouchUi {
                     by + 3.0,
                     bw,
                     bh,
-                    14.0,
+                    12.0,
                     color::with_alpha(rgba(0, 0, 0, 135), bubble_alpha),
-                );
-                ui.rounded(
+               );
+               ui.rounded(
                     bx,
                     by,
                     bw,
                     bh,
-                    14.0,
-                    color::with_alpha(
-                        if self.floating_menu { accent } else { card_bg },
-                        bubble_alpha,
-                    ),
+                    12.0,
+                   color::with_alpha(rgba(16, 18, 24, 220), bubble_alpha),
                 );
-                ui.stroke_rounded(
+               ui.stroke_rounded(
                     bx,
                     by,
                     bw,
                     bh,
-                    14.0,
+                    12.0,
                     1.6,
-                    color::with_alpha(accent, bubble_alpha),
+                  color::with_alpha(theme.accent, bubble_alpha),
                 );
-                ui.icon(
-                    Icon::MenuEquals,
-                    bx + (bw - 22.0) * 0.5,
-                    by + (bh - 22.0) * 0.5,
-                    22.0,
-                    color::with_alpha(
-                        if self.floating_menu {
-                            accent_fg
-                        } else {
-                            accent_hi
-                        },
-                        bubble_alpha,
-                    ),
-                );
+              ui.icon(
+    Icon::HorizonLogo,
+    bx + (bw - 26.0) * 0.5,
+    by + (bh - 26.0) * 0.5,
+    26.0,
+    color::with_alpha(text_c, bubble_alpha),
+               );
             }
         }
 

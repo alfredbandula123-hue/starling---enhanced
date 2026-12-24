@@ -225,6 +225,12 @@ impl Game<'_> {
     pub(in crate::game) fn mobile_frame(&mut self, events: &dyn super::event_loop::EventLoopCtl) {
         self.mobile_init();
         self.mobile.ui.hub_visible = self.mobile.controls.settings.show_control_hub;
+        self.mobile.ui.hub_trigger_visible =
+            self.title_input_active() || self.screen ==
+        Screen::Paused;
+        if !self.mobile.ui.hub_trigger_visible {
+            self.mobile.ui.floating_menu = false;
+        }
         self.mobile.ui.pause_in_background = self.settings.file.bool("pauseOnLostFocus");
         self.mobile.ui.utility_offset_y = if self.screen == Screen::Playing
             && horizon_client::accounts::in_game()
