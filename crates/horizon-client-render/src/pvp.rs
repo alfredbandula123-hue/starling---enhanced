@@ -858,7 +858,9 @@ fn num(value: &str, (lo, hi): (u8, u8), d: u8) -> u8 {
     value.parse::<u8>().map_or(d, |v| v.clamp(lo, hi))
 }
 fn signed(value: &str, (lo, hi): (i8, i8), d: i8) -> i8 {
-    value.parse::<i8>().map_or(d, |v| v.clamp(lo, hi))
+    value
+        .parse::<i32>()
+        .map_or(d, |v| v.clamp(i32::from(lo), i32::from(hi)) as i8)
 }
 /// `v` one viewmodel step up or down within `lo..=hi`, wrapping.
 fn step_viewmodel(v: i8, (lo, hi): (i8, i8), back: bool) -> i8 {
