@@ -71,7 +71,7 @@ pub(super) fn texts(stage: Stage) -> [&'static str; 4] {
     match stage {
         Stage::Ask => [
             "Keep your files where you can reach them",
-            "Starling can keep your worlds, packs, mods and screenshots in a Starling folder on \
+            "Enhanced A3 can keep your worlds, packs, mods and screenshots in an Enhanced A3 folder on \
              your phone's storage, which any file manager (and a computer over USB) opens. \
              Android will ask you to allow access to files for that.",
             "Set up",
@@ -79,7 +79,7 @@ pub(super) fn texts(stage: Stage) -> [&'static str; 4] {
         ],
         Stage::Waiting => [
             "Allow access to files",
-            "Turn on the switch for Starling in the screen that opened, then come back here.",
+            "Turn on the switch for Enhanced A3 in the screen that opened, then come back here.",
             "Open it again",
             "Not now",
         ],

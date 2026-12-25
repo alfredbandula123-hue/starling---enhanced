@@ -1,9 +1,110 @@
+# Enhanced A3 — project handbook (read this first)
+
+## Project identity
+
+- **Enhanced A3** is a personal Android Minecraft: Java Edition client, built from **Starling**
+  (Starling = Horizon Android + the Horizon Rust reimplementation of the Java game).
+- Repository: `alfredbandula123-hue/starling---enhanced`
+  (`https://github.com/alfredbandula123-hue/starling---enhanced`).
+- Main working branch: **`Sunrise-ARMv7`**. Other branches: `Enhanced-v0.9.3`, `Sunrise-v0.9.3`, `starling`.
+- Release goal: **Enhanced A3 V0.1** (first APK for the owner's phone).
+- Application ID: `io.github.juanluci.starling`; CI test build uses `io.github.juanluci.starling.preview`
+  (kept unchanged so the test APK installs over earlier Preview installs).
+- App name: **Enhanced A3**. Original launcher icon (`packaging/icons/hicolor/.../horizon.png`) is kept.
+- Shared-storage folder names (`Starling`, `StarlingPreview`, `StarlingDev`) are kept for data compatibility.
+- Attribution: Starling by JuanLuci and Vasysik, Horizon by Ludovic Marie, MIT/ PolyForm Shield terms —
+  keep the credits in the app and the licence files.
+
+## Target device
+
+- Xiaomi **Redmi A3**: 3 GB RAM, 64 GB storage, **ARMv7 / 32-bit Android**, Android 8+ (minSdk 26).
+- The owner has **no PC**; all development happens on the phone and in GitHub cloud builds.
+
+## Architecture restrictions
+
+- Build **`armeabi-v7a` (ARMv7) APKs only**. Never ship arm64-only code as the only path.
+- Prioritise: low memory use, low CPU use, smooth chunk loading, stable rendering, reliable touch
+  controls, ARMv7 native library compatibility.
+- `arm64-v8a` is the default ABI of `build_apk.py`; always pass `--abi armeabi-v7a`.
+- On ARMv7 the legacy whole-game native-mod build service is disabled (`SERVICE_SUPPORTED` is
+  `aarch64` only). Native mods go through **Compile v2** (per-mod libraries from the mod store),
+  which needs an APK built with `RUSTFLAGS=-C prefer-dynamic` and `tools/android_native_sdk.py prepare`.
+
+## Strict requirements
+
+1. The app is called **Enhanced A3**.
+2. No Preview branding in the app.
+3. Do not change the original application logo.
+4. Do not remove existing Starling functionality unnecessarily.
+5. Build ARMv7 APKs only.
+6. Preserve Sunrise native-mod functionality.
+7. No unnecessary dependencies.
+8. Do not break existing functionality.
+9. Do not make separate APK downloads for every milestone.
+10. Keep changes organised and explain what changed.
+
+## Approved milestones
+
+1. **Improved chunk loading** — walking, running, flying, after teleportation.
+2. **ARMv7 native mods and Sunrise support** — working native mods on 32-bit, working Compile button,
+   same behaviour as ARM64 where the store supports it, no wrong architecture blocks.
+3. **PvP and HUD improvements** — PvP HUD options, mobile PvP usability, keep FPS options.
+   Note: the commit `bf8097998d` ("Redesign floating control hub access") is a UI change that an
+   earlier conversation also called Milestone 3. It is committed on `Sunrise-ARMv7`; the PvP/HUD
+   goals above are still open. Resolve the naming with the owner before renumbering the roadmap.
+4. **Resource pack stability** — fix loading problems and crashes.
+5. **Redmi A3 optimisations** — 3 GB RAM, reduce resource use, ARMv7 first.
+6. **Performance dashboard** — in-game, light on resources.
+7. **Milestone 10 — Enhanced A3 Settings Center** — centralised settings for Enhanced A3.
+
+Milestones 7–9 are suggestions only. Do not implement them without permission.
+
+## Build instructions
+
+- Cloud build: GitHub Actions workflow **`android`** (`.github/workflows/android.yml`) builds only the
+  `armeabi-v7a` APK, with the game as split Rust libraries (`-C prefer-dynamic`). Its artifact is
+  `enhanced-a3-apk-armeabi-v7a`.
+- `.github/workflows/armv7-base.yml` is a manual diagnostic build of the ARMv7 libraries
+  (no APK).
+- Local packaging (needs SDK/NDK/JDK: not doable on the phone):
+  `python3 packaging/android/build_apk.py --abi armeabi-v7a --profile quick`
+  (or `--profile fast` to measure/ship).
+- Do **not** run `npm` on the phone: `workerd` does not run on 32-bit ARM Linux.
+- Prefer GitHub Actions for final APKs; do not ask the owner to install large toolchains on the phone.
+
+## Current development status (checked 2026-12-25, `Sunrise-ARMv7` @ `66609ca1d6`)
+
+- **Milestone 1 (chunk loading): implemented** (`a1b9913579`, fixed in `66609ca1d6`): movement
+  direction feeds the chunk job priority (`streaming.rs`) and the forced-ring basis
+  (`forced_ring.rs`); `world_update.rs` sets the direction. Not yet verified on the device.
+- **Milestone 2 (ARMv7 native mods): partly done**: `native_builds.rs` allows the per-mod store on
+  ARMv7 when the APK loads store libraries; `starling_store.rs` points `STORE_REPO` at
+  `alfredbandula123-hue/mod-builds`; `android.yml` builds ARMv7 with `prefer-dynamic`. The legacy
+  build-server list/whole-game Compile stays ARM64-only by design. Needs an on-device test.
+- **Milestone 3**: floating control hub redesign is committed (`bf8097998d`); PvP/HUD work is not started.
+- **Milestones 4, 5, 6, 10**: not started.
+- **Branding**: app label is `Enhanced A3` (`LABEL` in `packaging/android/build_apk.py`); test build
+  shows `test` in its version, no Preview text; version is `0.9.3` (code `18`).
+
+## Warnings and decisions
+
+- The in-app update check (`crates/horizon-client/src/starling_releases.rs`) still queries
+  `starling-client/starling` and `JuanLuci/starling` and expects `starling-<version>-<abi>.apk`.
+  It does not know about this fork yet; revisit before any public Enhanced A3 release.
+- The APK file prefix stays `starling-` (release naming) so the updater, workflows and release script
+  keep matching. Test build file: `starling-test-<version>-<abi>.apk`.
+- Never commit Mojang files, generated resource tables, prepared resources (`.local/`) or keys.
+- Verify changes before claiming success; report only what was actually run or built.
+- Do not force-push or overwrite unrelated work.
+
+---
+
 # Horizon: a map for agents
 
 Minecraft: Java Edition 26.3 rewritten in Rust (wgpu). Vanilla is the specification wherever it has the
 feature; performance work may differ inside as long as it stays compatible with vanilla
 ([CONTRIBUTING.md](CONTRIBUTING.md#when-it-doesnt-have-to-be-11)). Read [CONTRIBUTING.md](CONTRIBUTING.md) once;
-this page tells you where things are.
+this page tells you where things are. (The Enhanced A3 handbook above this line takes priority for this fork.)
 Feature → files → harness for the most-changed areas: [docs/architecture.md](docs/architecture.md).
 
 ## Rules that bite

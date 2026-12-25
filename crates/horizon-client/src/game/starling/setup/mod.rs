@@ -454,7 +454,7 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
         Step::Unpacking => ("Preparing the game", "Unpacking Java.".into(), None),
         Step::Preparing(line) => (
             "Preparing the game",
-            "This takes a few minutes. Keep Starling open.".into(),
+            "This takes a few minutes. Keep Enhanced A3 open.".into(),
             Some(line.clone()),
         ),
         #[cfg(target_os = "android")]
@@ -465,7 +465,7 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
             error.clone(),
         ),
         Step::Done => (
-            "Starting Starling",
+            "Starting Enhanced A3",
             "The game files are ready.".into(),
             None,
         ),

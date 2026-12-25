@@ -8,9 +8,9 @@ name: android
 #
 # The release key is starling-client/starling's, in its `release` environment, which only the protected `starling`
 # branch and v* tags reach (a ruleset lets only admins push those tags); JuanLuci/starling held it before. Every other
-# build, and every build elsewhere, is Starling Preview (io.github.juanluci.starling.preview, build_apk.py --preview),
-# installed beside the release and signed with the repository's own test key in STARLING_DEBUG_KEYSTORE_BASE64 (alias
-# horizon-debug, password android); a tag elsewhere publishes nothing.
+# build, and every build elsewhere, is the Enhanced A3 test build (io.github.juanluci.starling.preview, build_apk.py
+# --preview), installed beside the release and signed with the repository's own test key in STARLING_DEBUG_KEYSTORE_BASE64
+# (alias horizon-debug, password android); a tag elsewhere publishes nothing.
 on:
   push:
     branches: [android, starling, integration]
@@ -147,7 +147,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: starling-apk-${{ matrix.abi }}
+          name: enhanced-a3-apk-${{ matrix.abi }}
           path: target/android/starling-*.apk
           if-no-files-found: error
           # A test build with the release key installs over a release: anyone may download a public
