@@ -185,7 +185,14 @@ impl Game<'_> {
     /// both hands in view space, converted to camera-relative world space,
     /// and where the arm and each item start, with the `currentRenderedItemId`
     /// a shader pack reads for them.
-    pub(super) fn hand_geometry(&mut self, alpha: f64) -> (Vec<Vertex>, Vec<(u32, i32)>) {
+    pub(super) fn hand_geometry(
+        &mut self,
+        alpha: f64,
+        hud_fov: f32,
+        size: [u32; 2],
+        view: glam::Mat4,
+        bob: glam::Mat4,
+    ) -> (Vec<Vertex>, Vec<(u32, i32)>) {
         let mut out = Vec::new();
         let mut runs = Vec::new();
         // F1 hides both; a native HUD mode may keep the hands visible. The
@@ -223,6 +230,18 @@ impl Game<'_> {
         let heights = self.heights.interpolated(a);
         // The hand sway: both hands turn by a tenth of the bobs' lag.
         let to_world = self.sway.to_world(a, &self.view);
+        // Custom Viewmodel: each hand is placed as on a 16:9 screen, without stretching it.
+        // The hand pass draws with `projection * bob * view`; conjugating the shear by that
+        // pose makes the shift exact before the projection (the world has its own projection).
+        let aspect = size[0] as f32 / size[1].max(1) as f32;
+        let pose_inverse = (bob * view).inverse();
+        let anchor = |left: bool| {
+            pose_inverse
+                * horizon_client::camera::hand_anchor_shear(left, aspect, hud_fov)
+                * bob
+                * view
+        };
+        let anchors = [anchor(false), anchor(true)];
         let eye = self.eye_position().unwrap_or_default();
         let light = self.world.light(
             eye[0].floor() as i32,
@@ -257,6 +276,9 @@ impl Game<'_> {
             if !shown[i] {
                 continue;
             }
+            // The main hand on its arm, the off hand on the other one.
+            let left = self.settings.main_hand_left != (hand == Hand::Off);
+            let hand_to_world = anchors[usize::from(left)] * to_world;
             let scale = item.as_ref().map_or(1.0, |stack| {
                 self.pack
                     .item_renderer
@@ -292,7 +314,13 @@ impl Game<'_> {
             };
             // RenderHandEvent: the mods pose the hand, draw in it or leave vanilla's out.
             if snapshot.is_some()
-                && self.render_hand_cancelled(&mut render, to_world, packed, &mut out, &mut runs)
+                && self.render_hand_cancelled(
+                    &mut render,
+                    hand_to_world,
+                    packed,
+                    &mut out,
+                    &mut runs,
+                )
             {
                 continue;
             }
@@ -301,12 +329,10 @@ impl Game<'_> {
             let [pitch, yaw, roll] = render.rotation;
             let pose = [x, y, z, pitch, yaw, roll, render.scale];
             let to_world = if pose == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
-                to_world
+                hand_to_world
             } else {
-                to_world * native_hooks::hand_pose_matrix(pose)
+                hand_to_world * native_hooks::hand_pose_matrix(pose)
             };
-            // The main hand on its arm, the off hand on the other one.
-            let left = self.settings.main_hand_left != (hand == Hand::Off);
             // A Legacy sword held up hides the off hand's shield.
             if hand == Hand::Off && legacy_block {
                 continue;

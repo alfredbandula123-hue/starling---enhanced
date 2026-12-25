@@ -849,13 +849,13 @@ mod tests {
                 assert_eq!(calls.load(Ordering::Relaxed), 10);
                 game.visible_hands[0].1 = game.inventory[game.selected].clone();
                 game.use_duration = 72_000;
-                let (overridden, _) = game.hand_geometry(0.0);
+                let (overridden, _) = game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY);
                 assert_eq!(calls.load(Ordering::Relaxed), 11);
                 // A scoped spear override on a component-patched ordinary item
                 // must reach hand geometry without the old whitelist panic.
                 game.inventory[game.selected] = Some(kinetic_stick);
                 game.visible_hands[0].1 = game.inventory[game.selected].clone();
-                let (kinetic_geometry, _) = game.hand_geometry(0.0);
+                let (kinetic_geometry, _) = game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY);
                 assert!(!kinetic_geometry.is_empty());
                 overridden_geometry = Some(overridden);
             });
@@ -876,7 +876,7 @@ mod tests {
             game.tick_player_model();
             game.visible_hands[0].1 = game.inventory[game.selected].clone();
             game.use_duration = 72_000;
-            let (vanilla, _) = game.hand_geometry(0.0);
+            let (vanilla, _) = game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY);
             let overridden = overridden_geometry.unwrap();
             assert!(!overridden.is_empty());
             assert_eq!(overridden.len(), vanilla.len());
@@ -963,12 +963,12 @@ mod tests {
         mod_platform::testing::with_mods(mods, || {
             super::super::native_entity_refs::tests::with_client_game(|game| {
                 hold_a_sword(game);
-                let kept = game.hand_geometry(0.0);
+                let kept = game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY);
                 shift.store(true, Ordering::Relaxed);
-                let posed = game.hand_geometry(0.0).0;
+                let posed = game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY).0;
                 shift.store(false, Ordering::Relaxed);
                 cancel.store(true, Ordering::Relaxed);
-                drawn = Some((kept, posed, game.hand_geometry(0.0)));
+                drawn = Some((kept, posed, game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY)));
             });
         });
         let ((kept, kept_runs), posed, (alone, alone_runs)) = drawn.unwrap();
@@ -995,7 +995,7 @@ mod tests {
         crate::game::api_values::install_parts(&[]).unwrap();
         super::super::native_entity_refs::tests::with_client_game(|game| {
             hold_a_sword(game);
-            let (vanilla, vanilla_runs) = game.hand_geometry(0.0);
+            let (vanilla, vanilla_runs) = game.hand_geometry(0.0, 70.0, [1280, 720], glam::Mat4::IDENTITY, glam::Mat4::IDENTITY);
             assert!(!vanilla.is_empty());
             // Kept: the same quad first, then vanilla's hand exactly as without a mod.
             assert_eq!(kept.len(), alone.len() + vanilla.len());

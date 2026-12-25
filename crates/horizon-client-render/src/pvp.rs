@@ -528,6 +528,34 @@ impl Hit {
     }
 }
 
+/// Custom Viewmodel: the first-person hand and held item have their own position and size,
+/// independent of the world and the GUI. The hand keeps its natural shape and sits where a
+/// 16:9 screen would put it; these move and scale it from there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewmodel {
+    /// Left (negative) or right (positive) move, in percent of the screen height.
+    pub horizontal: i8,
+    /// Down (negative) or up (positive) move, in percent of the screen height.
+    pub vertical: i8,
+    /// Size in percent; 100 is the normal size.
+    pub scale: u8,
+}
+impl Default for Viewmodel {
+    fn default() -> Self {
+        Self {
+            horizontal: 0,
+            vertical: 0,
+            scale: 100,
+        }
+    }
+}
+/// The range of the viewmodel's horizontal and vertical moves, in percent of the screen height.
+pub const VIEWMODEL_OFFSETS: (i8, i8) = (-50, 50);
+/// The range of the viewmodel's size, in percent.
+pub const VIEWMODEL_SCALES: (u8, u8) = (50, 200);
+/// One click's step of the viewmodel's settings.
+pub const VIEWMODEL_STEP: i8 = 5;
+
 /// What the renderer reads of these options each frame (`FrameInputs::pvp`); the default is
 /// vanilla's look.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -538,6 +566,8 @@ pub struct Frame {
     pub hurt_texel: u32,
     /// The glint's colour ([`Tweaks::glint_texel`]), 0 for vanilla's.
     pub glint: u32,
+    /// The first-person hand and held item's own place and size ([`Viewmodel`]).
+    pub viewmodel: Viewmodel,
 }
 impl Pvp {
     pub fn frame(&self) -> Frame {
@@ -545,6 +575,7 @@ impl Pvp {
             outline: self.outline.stroke(),
             hurt_texel: self.hit.texel(),
             glint: self.tweaks.glint_texel(),
+            viewmodel: self.tweaks.viewmodel,
         }
     }
 }
@@ -699,6 +730,8 @@ pub struct Tweaks {
     pub time: Option<ViewTime>,
     /// The weather this player sees, `None` for the world's. Never sent to the server.
     pub weather: Option<ViewWeather>,
+    /// Custom Viewmodel: the first-person hand and held item's place and size.
+    pub viewmodel: Viewmodel,
 }
 impl Default for Tweaks {
     fn default() -> Self {
@@ -712,6 +745,7 @@ impl Default for Tweaks {
             clear_lava: false,
             time: None,
             weather: None,
+            viewmodel: Viewmodel::default(),
         }
     }
 }
@@ -823,6 +857,25 @@ fn flag(value: &str, d: bool) -> bool {
 fn num(value: &str, (lo, hi): (u8, u8), d: u8) -> u8 {
     value.parse::<u8>().map_or(d, |v| v.clamp(lo, hi))
 }
+fn signed(value: &str, (lo, hi): (i8, i8), d: i8) -> i8 {
+    value.parse::<i8>().map_or(d, |v| v.clamp(lo, hi))
+}
+/// `v` one viewmodel step up or down within `lo..=hi`, wrapping.
+fn step_viewmodel(v: i8, (lo, hi): (i8, i8), back: bool) -> i8 {
+    match (back, v) {
+        (false, v) if v >= hi => lo,
+        (false, v) => (v + VIEWMODEL_STEP).min(hi),
+        (true, v) if v <= lo => hi,
+        (true, v) => (v - VIEWMODEL_STEP).max(lo),
+    }
+}
+fn signed_percent(v: i8) -> String {
+    if v > 0 {
+        format!("+{v}%")
+    } else {
+        format!("{v}%")
+    }
+}
 impl Pvp {
     /// One `key:value` line of `horizon-extras.txt`; false when the key isn't a PvP one.
     pub fn parse_line(&mut self, key: &str, value: &str) -> bool {
@@ -930,6 +983,15 @@ impl Pvp {
                     v => ViewWeather::parse(v).or(t.weather),
                 }
             }
+            "viewmodelHorizontal" => {
+                t.viewmodel.horizontal = signed(value, VIEWMODEL_OFFSETS, t.viewmodel.horizontal)
+            }
+            "viewmodelVertical" => {
+                t.viewmodel.vertical = signed(value, VIEWMODEL_OFFSETS, t.viewmodel.vertical)
+            }
+            "viewmodelScale" => {
+                t.viewmodel.scale = num(value, VIEWMODEL_SCALES, t.viewmodel.scale)
+            }
             _ => return false,
         }
         true
@@ -1035,6 +1097,11 @@ impl Pvp {
             "viewTime:{}\nviewWeather:{}\n",
             t.time.map_or("off", ViewTime::name),
             t.weather.map_or("off", ViewWeather::name),
+        );
+        let _ = write!(
+            out,
+            "viewmodelHorizontal:{}\nviewmodelVertical:{}\nviewmodelScale:{}\n",
+            t.viewmodel.horizontal, t.viewmodel.vertical, t.viewmodel.scale,
         );
         let c = &self.chat;
         let _ = write!(
@@ -1195,6 +1262,12 @@ opts! {
         "Under Legacy, leaves out the attack sounds 1.9 added (strong, weak, sweep, critical...). Hurt sounds stay.";
     CombatRules, "combat_rules", "1.8 combat in worlds you host",
         "Single player and the worlds you open to LAN fight by 1.8.9's rules: no attack cooldown or sweep, 1.8 weapon damage, Strength, Sharpness and critical hits. Servers you join keep their own rules.";
+    ViewmodelHorizontal, "viewmodel_horizontal", "Viewmodel horizontal position",
+        "Moves the first-person hand and held item left or right, in percent of the screen height.";
+    ViewmodelVertical, "viewmodel_vertical", "Viewmodel vertical position",
+        "Moves the first-person hand and held item up or down, in percent of the screen height.";
+    ViewmodelScale, "viewmodel_scale", "Viewmodel scale",
+        "The size of the first-person hand and held item, in percent. 100% is the normal size.";
 }
 /// The PvP & HUD page: headers (language keys) and options.
 pub fn rows() -> Vec<Result<Opt, &'static str>> {
@@ -1270,6 +1343,8 @@ pub fn rows() -> Vec<Result<Opt, &'static str>> {
     rows.push(Ok(GlintColour));
     rows.push(Err("horizon.pvp.header.visual"));
     rows.extend([FireLower, ShieldSize, TotemSize, ClearWater, ClearLava].map(Ok));
+    rows.push(Err("horizon.pvp.header.viewmodel"));
+    rows.extend([ViewmodelHorizontal, ViewmodelVertical, ViewmodelScale].map(Ok));
     rows.push(Err("horizon.pvp.header.view"));
     rows.extend([ViewTime, ViewWeather].map(Ok));
     rows.push(Err("horizon.pvp.header.chat"));
@@ -1297,6 +1372,7 @@ impl Opt {
             HudReachCorner => Some(HudReach),
             HudSpeedCorner => Some(HudSpeed),
             FireLower | ShieldSize | TotemSize | GlintColour | ClearWater | ClearLava => None,
+            ViewmodelHorizontal | ViewmodelVertical | ViewmodelScale => None,
             ViewTime | ViewWeather => None,
             ChatTimestamps | ChatCompact | ChatCopy | ChatSearch => None,
             CombatFeel | CombatIndicator | CombatSounds | CombatRules => None,
@@ -1404,6 +1480,9 @@ impl Opt {
                 .tweaks
                 .weather
                 .map_or_else(world_label, ViewWeather::label),
+            Opt::ViewmodelHorizontal => signed_percent(p.tweaks.viewmodel.horizontal),
+            Opt::ViewmodelVertical => signed_percent(p.tweaks.viewmodel.vertical),
+            Opt::ViewmodelScale => format!("{}%", p.tweaks.viewmodel.scale),
             _ => return None,
         })
     }
@@ -1507,6 +1586,20 @@ impl Opt {
                     .chain(ViewWeather::ALL.map(Some))
                     .collect();
                 t.weather = step(&all, t.weather, back);
+            }
+            Opt::ViewmodelHorizontal => {
+                t.viewmodel.horizontal = step_viewmodel(t.viewmodel.horizontal, VIEWMODEL_OFFSETS, back)
+            }
+            Opt::ViewmodelVertical => {
+                t.viewmodel.vertical = step_viewmodel(t.viewmodel.vertical, VIEWMODEL_OFFSETS, back)
+            }
+            Opt::ViewmodelScale => {
+                t.viewmodel.scale = step_by(
+                    t.viewmodel.scale,
+                    VIEWMODEL_SCALES,
+                    VIEWMODEL_STEP as u8,
+                    back,
+                )
             }
         }
     }
@@ -1774,6 +1867,48 @@ mod tests {
             assert!(read.parse_line(k, v), "{k}");
         }
         assert_eq!(read, p);
+    }
+
+    #[test]
+    fn viewmodel_settings_cycle_save_and_reset() {
+        let mut p = Pvp::default();
+        assert_eq!(p.tweaks.viewmodel, Viewmodel::default());
+        assert_eq!(p.frame().viewmodel, Viewmodel::default());
+        for _ in 0..3 {
+            Opt::ViewmodelHorizontal.cycle(&mut p, false);
+        }
+        Opt::ViewmodelVertical.cycle(&mut p, true);
+        Opt::ViewmodelScale.cycle(&mut p, false);
+        assert_eq!(p.tweaks.viewmodel.horizontal, 15);
+        assert_eq!(p.tweaks.viewmodel.vertical, -5);
+        assert_eq!(p.tweaks.viewmodel.scale, 105);
+        assert_eq!(Opt::ViewmodelHorizontal.value(&p).as_deref(), Some("+15%"));
+        assert_eq!(Opt::ViewmodelVertical.value(&p).as_deref(), Some("-5%"));
+        assert_eq!(Opt::ViewmodelScale.value(&p).as_deref(), Some("105%"));
+        // The settings reach the renderer and persist in horizon-extras.txt.
+        assert_eq!(p.frame().viewmodel, p.tweaks.viewmodel);
+        let mut text = String::new();
+        p.serialize(&mut text);
+        let mut read = Pvp::default();
+        for line in text.lines() {
+            let (k, v) = line.split_once(':').unwrap();
+            assert!(read.parse_line(k, v), "{k}");
+        }
+        assert_eq!(read.tweaks.viewmodel, p.tweaks.viewmodel);
+        // Out-of-range values are clamped.
+        assert!(read.parse_line("viewmodelHorizontal", "999"));
+        assert_eq!(read.tweaks.viewmodel.horizontal, VIEWMODEL_OFFSETS.1);
+        assert!(read.parse_line("viewmodelScale", "1"));
+        assert_eq!(read.tweaks.viewmodel.scale, VIEWMODEL_SCALES.0);
+        // The defaults are 0, 0 and 100%.
+        assert_eq!(
+            Viewmodel::default(),
+            Viewmodel {
+                horizontal: 0,
+                vertical: 0,
+                scale: 100,
+            }
+        );
     }
 
     #[test]

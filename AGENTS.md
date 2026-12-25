@@ -84,6 +84,11 @@ Milestones 7–9 are suggestions only. Do not implement them without permission.
 - **Milestones 4, 5, 6, 10**: not started.
 - **Branding**: app label is `Enhanced A3` (`LABEL` in `packaging/android/build_apk.py`); test build
   shows `test` in its version, no Preview text; version is `0.9.3` (code `18`).
+- **Custom Viewmodel (extra, not a milestone)**: the hand and held item sit where a 16:9 screen
+  puts them on any aspect ratio, with their own horizontal/vertical position and scale. Settings
+  are on Horizon Settings → PvP & HUD → Viewmodel, saved in `horizon-extras.txt`, with a Reset
+  row. Defaults: 0, 0, 100%. The world projection, GUI and screen effects are not changed. Code
+  written; not yet compiled by CI or tested on the phone.
 
 ## Warnings and decisions
 

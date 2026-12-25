@@ -2112,6 +2112,8 @@ pub(crate) enum Act {
     CanvasImport(u32),
     /// PvP & HUD's PvP preset (`pvp::apply_preset`).
     PvpPreset,
+    /// PvP & HUD's Reset viewmodel button: puts the viewmodel position and scale back.
+    ViewmodelReset,
     /// PvP & HUD's Edit HUD button.
     HudEditor,
     /// A native mod's key (mod, key) waits for a key; a button of its page.
@@ -3094,6 +3096,7 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
         Act::Push(Page::Language) => Some("options.language.tooltip".into()),
         Act::Push(Page::Accessibility) => Some("options.accessibility.tooltip".into()),
         Act::PvpPreset => Some("horizon.pvp.preset.tooltip".into()),
+        Act::ViewmodelReset => Some("horizon.pvp.viewmodel_reset.tooltip".into()),
         Act::HudEditor => Some("horizon.pvp.editor.tooltip".into()),
         _ => None,
     };
@@ -4448,6 +4451,19 @@ impl OptionsUi {
                         Err(header) => {
                             flush(&mut rows, &mut section);
                             rows.push(Row::Header(header));
+                            // Reset viewmodel is a button, right under the Viewmodel header.
+                            if header == "horizon.pvp.header.viewmodel" {
+                                rows.push(Row::Buttons(
+                                    button(
+                                        0.0,
+                                        0.0,
+                                        150.0,
+                                        tr("horizon.pvp.viewmodel_reset"),
+                                        Act::ViewmodelReset,
+                                    ),
+                                    None,
+                                ));
+                            }
                         }
                         Ok(item) => section.push(item),
                     }
@@ -5807,6 +5823,10 @@ impl OptionsUi {
                             crate::pvp::apply_preset(s);
                             events.push(Event::Changed);
                         }
+                        Act::ViewmodelReset => {
+                            s.extras.pvp.tweaks.viewmodel = crate::pvp::Viewmodel::default();
+                            events.push(Event::Changed);
+                        }
                         Act::TouchLayout => events.push(Event::TouchLayout),
                         Act::BedrockInventory => s.bedrock_inventory = !s.bedrock_inventory,
                         Act::HudEditor => events.push(Event::HudEditor),
@@ -7109,6 +7129,10 @@ impl OptionsUi {
                         }
                         Act::PvpPreset => {
                             crate::pvp::apply_preset(s);
+                            events.push(Event::Changed);
+                        }
+                        Act::ViewmodelReset => {
+                            s.extras.pvp.tweaks.viewmodel = crate::pvp::Viewmodel::default();
                             events.push(Event::Changed);
                         }
                         Act::HudEditor => events.push(Event::HudEditor),
@@ -10463,6 +10487,7 @@ mod tests {
                         Act::Cycle(opt) => format!("{opt:?}"),
                         Act::Extra(e) => format!("extra:{e:?}"),
                         Act::PvpPreset => "pvp-preset".to_owned(),
+                        Act::ViewmodelReset => "viewmodel-reset".to_owned(),
                         Act::Push(to) => {
                             ways_in
                                 .entry(format!("{to:?}"))

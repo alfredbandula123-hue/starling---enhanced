@@ -4563,11 +4563,11 @@ impl PackPost {
         // The hand draws through `gbufferModelView`, which holds the nausea spin the world
         // turns with; the hand doesn't (as vanilla's), so its projection takes the spin out.
         let unspin = frame.bob * frame.spin.inverse() * frame.bob.inverse();
-        let projection = super::pack_hand::projection(
-            frame.hand_fov_degrees,
-            size[0] as f32 / size[1].max(1) as f32,
-            frame.depth_far,
-        ) * unspin;
+        let aspect = size[0] as f32 / size[1].max(1) as f32;
+        let projection = super::pack_hand::projection(frame.hand_fov_degrees, aspect, frame.depth_far);
+        // Custom Viewmodel: the same hand settings as the game's own hand pass.
+        let projection =
+            crate::camera::viewmodel_projection(projection, aspect, frame.pvp.viewmodel) * unspin;
         geometry.prepare(device, queue, frame.hand, frame.hand_items, projection);
         if geometry.quads > 0 {
             let group = self.bind(device, queue, encoder, &mut pass, size);

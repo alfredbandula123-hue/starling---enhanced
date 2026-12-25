@@ -8841,10 +8841,11 @@ impl Game<'_> {
         };
         self.custom_sky_frame([camera.x, camera.y, camera.z], &sky, (rain, thunder), title);
         pr.lap("pr_celestial");
+        let hud_fov = self.hud_fov_degrees(camera_alpha as f32, camera.to_array());
         let (mut hand, hand_items) = if title || self.scoping() {
             Default::default()
         } else {
-            self.hand_geometry(camera_alpha)
+            self.hand_geometry(camera_alpha, hud_fov, size, view, bob)
         };
         // GameRenderer.render3dHud: the screen effects after the hand, in
         // its pass (the hand pass draws with `bob * view`).
@@ -8854,7 +8855,6 @@ impl Game<'_> {
             self.item_activation_geometry(camera_alpha as f32, view, aspect, &mut hand);
         }
         pr.lap("pr_hand");
-        let hud_fov = self.hud_fov_degrees(camera_alpha as f32, camera.to_array());
         let screen = if title {
             Vec::new()
         } else {
