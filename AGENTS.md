@@ -48,10 +48,8 @@
 1. **Improved chunk loading** — walking, running, flying, after teleportation.
 2. **ARMv7 native mods and Sunrise support** — working native mods on 32-bit, working Compile button,
    same behaviour as ARM64 where the store supports it, no wrong architecture blocks.
-3. **PvP and HUD improvements** — PvP HUD options, mobile PvP usability, keep FPS options.
-   Note: the commit `bf8097998d` ("Redesign floating control hub access") is a UI change that an
-   earlier conversation also called Milestone 3. It is committed on `Sunrise-ARMv7`; the PvP/HUD
-   goals above are still open. Resolve the naming with the owner before renumbering the roadmap.
+3. **Floating control hub** — the touch controls hub is a floating button/panel over the game
+   (button layout and access already redesigned in `bf8097998d`). This milestone is **not** PvP/HUD.
 4. **Resource pack stability** — fix loading problems and crashes.
 5. **Redmi A3 optimisations** — 3 GB RAM, reduce resource use, ARMv7 first.
 6. **Performance dashboard** — in-game, light on resources.
@@ -81,7 +79,8 @@ Milestones 7–9 are suggestions only. Do not implement them without permission.
   ARMv7 when the APK loads store libraries; `starling_store.rs` points `STORE_REPO` at
   `alfredbandula123-hue/mod-builds`; `android.yml` builds ARMv7 with `prefer-dynamic`. The legacy
   build-server list/whole-game Compile stays ARM64-only by design. Needs an on-device test.
-- **Milestone 3**: floating control hub redesign is committed (`bf8097998d`); PvP/HUD work is not started.
+- **Milestone 3 (floating control hub)**: redesign committed (`bf8097998d`); the owner confirmed
+  this is the Milestone 3 goal. No PvP/HUD milestone is planned.
 - **Milestones 4, 5, 6, 10**: not started.
 - **Branding**: app label is `Enhanced A3` (`LABEL` in `packaging/android/build_apk.py`); test build
   shows `test` in its version, no Preview text; version is `0.9.3` (code `18`).
