@@ -245,12 +245,20 @@ impl PackPostExt for PackPost {
             visible: super::sky_visible(frame),
             end_fog_sky: super::end_fog_sky(frame),
         };
+        let hand_aspect = size[0] as f32 / size[1].max(1) as f32;
         let hand = HandInputs {
             vertices: frame.hand,
             items: frame.hand_items,
             fov_degrees: frame.hand_fov_degrees,
             bob: frame.posed_bob(),
             spin: frame.spin,
+            // Custom Viewmodel: scale, then the clip-space offsets of the horizontal and
+            // vertical moves.
+            viewmodel: [
+                f32::from(frame.viewmodel.scale) / 100.0,
+                f32::from(frame.viewmodel.horizontal) / 50.0 / hand_aspect,
+                f32::from(frame.viewmodel.vertical) / 50.0,
+            ],
         };
         self.run_frame(
             device,

@@ -60,6 +60,19 @@ impl crate::game::ClientGame<'_> {
                 ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
             self.client.streaming.center_y = pos[1].floor() as i32;
         }
+        // Chunk loading: jobs ahead of the way the player moves go first.
+        self.client.streaming.movement_direction = match self.common.player.as_ref() {
+            Some(p) => {
+                let (vx, vz) = (p.velocity.x as f32, p.velocity.z as f32);
+                let speed = vx.hypot(vz);
+                if speed > 0.05 {
+                    (vx / speed, vz / speed)
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+            None => (0.0, 0.0),
+        };
         // A headless game has nothing to draw sections with: like a server's, they aren't
         // meshed while it has no renderer.
         if self.common.options.headless {

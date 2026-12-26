@@ -264,6 +264,9 @@ pub struct FrameInputs {
     pub glint_alpha: f32,
     pub glint_ticks: f32,
     pub hand_fov_degrees: f32,
+    /// Custom Viewmodel settings of the frame; old captures draw vanilla's hand.
+    #[serde(default)]
+    pub viewmodel: crate::extras::Viewmodel,
     pub stars: Option<([f32; 16], f32)>,
     pub clouds: Option<Clouds>,
     pub game_time: f32,
@@ -508,6 +511,7 @@ impl FrameInputs {
             glint_alpha: frame.glint_alpha,
             glint_ticks: frame.glint_ticks,
             hand_fov_degrees: frame.hand_fov_degrees,
+            viewmodel: frame.viewmodel,
             stars: frame
                 .stars
                 .map(|(rotation, brightness)| (rotation.to_cols_array(), brightness)),
@@ -600,6 +604,7 @@ impl FrameInputs {
                 .map(|(rotation, brightness)| (Mat4::from_cols_array(&rotation), brightness)),
             hand: &[],
             hand_fov_degrees: f.hand_fov_degrees,
+            viewmodel: f.viewmodel,
             screen: &[],
             pack: Default::default(),
             border: None,

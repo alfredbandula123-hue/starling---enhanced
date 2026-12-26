@@ -732,6 +732,9 @@ pub struct ChunkState {
     finalize_scratch: Vec<(i32, i32)>,
     sequence: u64,
     pub center: (i32, i32),
+    /// The player's horizontal movement direction in world XZ (zero while still):
+    /// chunk jobs ahead of it are ranked sooner.
+    pub movement_direction: (f32, f32),
     /// The view distance around `center`; below 0, no area there (a dedicated
     /// server nobody is on).
     pub radius: i32,
@@ -1572,9 +1575,16 @@ impl ChunkState {
     pub fn save_finished(&self, chunk: Chunk) {
         self.saves.save_finished(chunk);
     }
-    /// The order jobs around the player run in, lowest first.
+    /// The order jobs around the player run in, lowest first: the nearer, and
+    /// ahead of the way the player moves, first.
     fn distance(&self, x: i32, z: i32) -> i64 {
-        self.ranges().priority(x, z)
+        let base_priority = self.ranges().priority(x, z);
+        let (dir_x, dir_z) = self.movement_direction;
+        let dx = (x - self.center.0) as f32;
+        let dz = (z - self.center.1) as f32;
+        let forward_distance = dx * dir_x + dz * dir_z;
+        let boost = (forward_distance.max(0.0) * 8.0) as i64;
+        base_priority - boost
     }
     /// Public distance priority for companion schedulers sharing this state.
     pub fn column_distance(&self, x: i32, z: i32) -> i64 {
@@ -2620,6 +2630,7 @@ impl<A: AuxiliaryJobs> ChunkStreamer<A> {
             finalize_scratch: Vec::new(),
             sequence: 0,
             center: (0, 0),
+            movement_direction: (0.0, 0.0),
             radius: 8,
             forced: HashSet::new(),
             commanded: HashSet::new(),

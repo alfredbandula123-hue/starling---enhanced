@@ -199,6 +199,26 @@ impl crate::game::ClientGame<'_> {
     /// and where the arm and each item start, with the `currentRenderedItemId`
     /// a shader pack reads for them.
     pub fn hand_geometry(&mut self, alpha: f64) -> (Vec<Vertex>, Vec<(u32, i32)>) {
+        // A 16:9 frame with no bob: the hand sits where vanilla puts it, and the viewmodel
+        // settings do not move it (they work on the projection and the real frame's pose).
+        self.hand_geometry_with(
+            alpha,
+            70.0,
+            [1280, 720],
+            glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
+        )
+    }
+    /// [`Self::hand_geometry`] for a frame of `size` pixels at `hud_fov` degrees, drawn with
+    /// `projection * bob * view` (Custom Viewmodel places each hand as on a 16:9 screen).
+    pub fn hand_geometry_with(
+        &mut self,
+        alpha: f64,
+        hud_fov: f32,
+        size: [u32; 2],
+        view: glam::Mat4,
+        bob: glam::Mat4,
+    ) -> (Vec<Vertex>, Vec<(u32, i32)>) {
         let mut out = Vec::new();
         let mut runs = Vec::new();
         // F1 hides both; a native HUD mode may keep the hands visible.
@@ -236,6 +256,15 @@ impl crate::game::ClientGame<'_> {
         let heights = self.client.heights.interpolated(a);
         // The hand sway: both hands turn by a tenth of the bobs' lag.
         let to_world = self.client.sway.to_world(a, &self.client.view);
+        // Custom Viewmodel: each hand is placed as on a 16:9 screen, without stretching it.
+        // The hand pass draws with `projection * bob * view`; conjugating the shear by that
+        // pose makes the shift exact before the projection (the world has its own projection).
+        let aspect = size[0] as f32 / size[1].max(1) as f32;
+        let pose_inverse = (bob * view).inverse();
+        let anchor = |left: bool| {
+            pose_inverse * sunrise_client::camera::hand_anchor_shear(left, aspect, hud_fov) * bob * view
+        };
+        let anchors = [anchor(false), anchor(true)];
         let eye = self.common.eye_position().unwrap_or_default();
         let light = self.common.world.light(
             eye[0].floor() as i32,
@@ -256,6 +285,9 @@ impl crate::game::ClientGame<'_> {
             if !shown[i] {
                 continue;
             }
+            // The main hand on its arm, the off hand on the other one.
+            let left = self.client.settings.main_hand_left != (hand == Hand::Off);
+            let hand_to_world = anchors[usize::from(left)] * to_world;
             let scale = item.as_ref().map_or(1.0, |stack| {
                 self.common
                     .pack
@@ -291,7 +323,7 @@ impl crate::game::ClientGame<'_> {
             };
             // RenderHandEvent: the mods pose the hand, draw in it or leave vanilla's out.
             if snapshot.is_some()
-                && self.render_hand_cancelled(&mut render, to_world, packed, &mut out, &mut runs)
+                && self.render_hand_cancelled(&mut render, hand_to_world, packed, &mut out, &mut runs)
             {
                 continue;
             }
@@ -300,12 +332,10 @@ impl crate::game::ClientGame<'_> {
             let [pitch, yaw, roll] = render.rotation;
             let pose = [x, y, z, pitch, yaw, roll, render.scale];
             let to_world = if pose == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
-                to_world
+                hand_to_world
             } else {
-                to_world * hand_pose_matrix(pose)
+                hand_to_world * hand_pose_matrix(pose)
             };
-            // The main hand on its arm, the off hand on the other one.
-            let left = self.client.settings.main_hand_left != (hand == Hand::Off);
             let Some(stack) = item else {
                 // renderArmWithItem: only the main hand's empty arm shows,
                 // on the main arm (the left one with the main hand set to

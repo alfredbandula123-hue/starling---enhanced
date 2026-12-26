@@ -13,7 +13,7 @@ sunrise-prepare makes from the player's own copy are made on the phone, or copie
     python3 packaging/android/build_apk.py --install       # and adb install it
     python3 packaging/android/build_apk.py --zip           # and a zip of it to send
     python3 packaging/android/build_apk.py --dev           # Starling Dev, beside the release
-    python3 packaging/android/build_apk.py --preview       # Starling Preview, the organisation's CI build
+    python3 packaging/android/build_apk.py --preview       # Enhanced A3 test build (io.github.juanluci.starling.preview)
 
 Needs the Android SDK (ANDROID_HOME, else the default folder) with the build-tools, platform and
 NDK pinned below, the aarch64-linux-android Rust target, cargo-ndk and a JDK (javac, keytool,
@@ -36,25 +36,26 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 
 APPLICATION_ID = "io.github.juanluci.starling"
-LABEL = "Starling"
+LABEL = "Enhanced A3"
 # --dev and --preview: an app of its own, installed beside the release (which a build signed with
 # another key cannot install over), with its own folder (StarlingActivity.sharedFolder: StarlingDev,
-# StarlingPreview) and its own sign-in and game files. Preview is what starling-client/starling's
-# CI builds, signed with that repository's test key: the release key stays out of it.
+# StarlingPreview; the folder names stay as they are so existing data keeps working) and its own
+# sign-in and game files. The package suffixes and shared folders are unchanged so builds install
+# over earlier ones; the visible name is Enhanced A3 and a test build shows no Preview branding.
 DEV_SUFFIX = ".dev"
-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", "")}
 VERSION_NAME = "0.9.3"
-VERSION_CODE = 17
+VERSION_CODE = 18
 MIN_SDK = 26  # AAudio (cpal)
 TARGET_SDK = 35
 PLATFORM = 36
 BUILD_TOOLS = "35.0.0"
 NDK = "28.2.13676358"
-ABI = "arm64-v8a"
-TRIPLE = "aarch64-linux-android"
+ABI = "armeabi-v7a"
+TRIPLE = "armv7-linux-androideabi"
 # Rust target, NDK compiler prefix and NDK C++ runtime directory differ on ARMv7.
 TARGETS = {
-    "arm64-v8a": (TRIPLE, TRIPLE, TRIPLE),
+    "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android", "aarch64-linux-android"),
     "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi", "arm-linux-androideabi"),
     "x86": ("i686-linux-android", "i686-linux-android", "i686-linux-android"),
     "x86_64": ("x86_64-linux-android", "x86_64-linux-android", "x86_64-linux-android"),
@@ -358,9 +359,15 @@ def compile_java(build_tools, android_jar, out):
     return dex / "classes.dex"
 
 
+def variant_token(variant):
+    """The token a test build wears in its versionName and APK name: the --preview key keeps its
+    .preview package (install compatibility) but shows 'test', never Preview branding."""
+    return "test" if variant == "preview" else variant
+
+
 def version_name(variant):
-    """The APK's versionName: the release's VERSION_NAME, and a test build's (Preview, Dev) with
-    its variant and commit after it. Compile asks the native-mod build service for the game of this
+    """The APK's versionName: the release's VERSION_NAME, and a test build's (test, Dev) with
+    its token and commit after it. Compile asks the native-mod build service for the game of this
     version, and the service has the released versions' code only: a test build numbered as the
     release got that release's game in place of its own (NativeMods.chosen loaded it)."""
     if not variant:
@@ -371,7 +378,7 @@ def version_name(variant):
             stderr=subprocess.DEVNULL).strip()
     except (OSError, subprocess.CalledProcessError):
         commit = ""
-    return f"{VERSION_NAME}-{variant}" + (f".{commit}" if commit else "")
+    return f"{VERSION_NAME}-{variant_token(variant)}" + (f".{commit}" if commit else "")
 
 
 def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
@@ -538,7 +545,7 @@ def main():
     )
     parser.add_argument(
         "--preview", action="store_true",
-        help=f"Starling Preview ({APPLICATION_ID}{VARIANTS['preview'][0]}), the organisation's CI build",
+        help=f"Enhanced A3 test build ({APPLICATION_ID}{VARIANTS['preview'][0]}), installed beside the release",
     )
     parser.add_argument(
         "--online", action="store_true",
@@ -549,7 +556,7 @@ def main():
         "--check", action="store_true",
         help="only `cargo check` the library's crates, as they build: no library, no APK",
     )
-    parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
+    parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: armeabi-v7a)")
     args = parser.parse_args()
     triple, _, _ = TARGETS[args.abi]
     # starling_account::OFFLINE reads it as the crate builds: an environment variable, not a Cargo feature,

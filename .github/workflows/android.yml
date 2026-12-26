@@ -8,9 +8,9 @@ name: android
 #
 # The release key is starling-client/starling's, in its `release` environment, which only the protected `starling`
 # branch and v* tags reach (a ruleset lets only admins push those tags); JuanLuci/starling held it before. Every other
-# build, and every build elsewhere, is Starling Preview (io.github.juanluci.starling.preview, build_apk.py --preview),
-# installed beside the release and signed with the repository's own test key in STARLING_DEBUG_KEYSTORE_BASE64 (alias
-# horizon-debug, password android); a tag elsewhere publishes nothing.
+# build, and every build elsewhere, is the Enhanced A3 test build (io.github.juanluci.starling.preview, build_apk.py
+# --preview), installed beside the release and signed with the repository's own test key in STARLING_DEBUG_KEYSTORE_BASE64
+# (alias horizon-debug, password android); a tag elsewhere publishes nothing.
 on:
   push:
     branches: [android, starling, integration]
@@ -66,10 +66,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { abi: arm64-v8a, target: aarch64-linux-android }
           - { abi: armeabi-v7a, target: armv7-linux-androideabi }
-          - { abi: x86, target: i686-linux-android }
-          - { abi: x86_64, target: x86_64-linux-android }
     # The release key's environment, for a release build only (none otherwise).
     environment: ${{ (github.repository == 'starling-client/starling' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_key)) && 'release' || '' }}
     runs-on: ubuntu-latest
@@ -123,6 +120,14 @@ jobs:
           free -h
           echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       # Where build_apk.py keeps its debug key (alias horizon-debug, password android).
+      # A fork without STARLING_DEBUG_KEYSTORE_BASE64 would make a new key every run, and each APK
+      # would then refuse to install over the last one. Keep the first key in the Actions cache.
+      - name: Keep the debug key
+        if: env.RELEASE_BUILD != 'true'
+        uses: actions/cache@v4
+        with:
+          path: target/android/debug.keystore
+          key: enhanced-a3-debug-keystore-${{ matrix.abi }}-v1
       - name: Unpack the debug key
         if: env.RELEASE_BUILD != 'true'
         env:
@@ -152,11 +157,11 @@ jobs:
           [[ "$GAME_BUILD_ID" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a full commit: $GAME_BUILD_ID"; exit 1; }
           echo "SUNRISE_GAME_BUILD_ID=$GAME_BUILD_ID" >> "$GITHUB_ENV"
       - name: The game and the mod API as dylibs
-        if: matrix.abi == 'arm64-v8a' && !inputs.native_mods
+        if: (matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a') && !inputs.native_mods
         run: python3 tools/android_native_sdk.py prepare
       - name: Build the APK
         env:
-          RUSTFLAGS: ${{ matrix.abi == 'arm64-v8a' && !inputs.native_mods && '-C prefer-dynamic' || '' }}
+          RUSTFLAGS: ${{ (matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a') && !inputs.native_mods && '-C prefer-dynamic' || '' }}
           ABI: ${{ matrix.abi }}
           SUNRISE_ANDROID_KEY_ALIAS: ${{ env.RELEASE_BUILD == 'true' && secrets.STARLING_KEY_ALIAS || 'horizon-debug' }}
           SUNRISE_ANDROID_STORE_PASSWORD: ${{ secrets.STARLING_STORE_PASSWORD }}
@@ -184,7 +189,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: starling-apk-${{ matrix.abi }}
+          name: enhanced-a3-apk-${{ matrix.abi }}
           path: target/android/starling-*.apk
           if-no-files-found: error
           # A test build with the release key installs over a release: anyone may download a public
@@ -222,7 +227,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: starling-apk-*
+          pattern: enhanced-a3-apk-*
           path: target/android
           merge-multiple: true
       - name: Check all release APKs and build shared visuals

@@ -9,16 +9,29 @@ type Chunks = HashSet<(i32, i32)>;
 #[derive(Default)]
 pub(super) struct Basis {
     player: ((i32, i32), Option<Band>),
+    direction: (i8, i8),
     extra: Vec<((i32, i32), i32)>,
     forced: Chunks,
 }
 
 /// Whether the queued jobs' ranking is out of date; it is brought up to date.
 pub(super) fn basis_changed(s: &mut ChunkState) -> bool {
+    let (x, z) = s.movement_direction;
+    let direction = if x == 0.0 && z == 0.0 {
+        (0, 0)
+    } else if x.abs() >= z.abs() {
+        (x.signum() as i8, 0)
+    } else {
+        (0, z.signum() as i8)
+    };
     let b = &mut s.queue_basis;
-    let same = b.player == (s.center, s.band) && b.extra == s.extra && b.forced == s.forced;
+    let same = b.player == (s.center, s.band)
+        && b.direction == direction
+        && b.extra == s.extra
+        && b.forced == s.forced;
     if !same {
         b.player = (s.center, s.band);
+        b.direction = direction;
         b.extra.clone_from(&s.extra);
         b.forced.clone_from(&s.forced);
     }

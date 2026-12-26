@@ -4882,13 +4882,14 @@ impl crate::game::ClientGame<'_> {
             title,
         );
         pr.lap("pr_celestial");
+        let hud_fov = self.hud_fov_degrees(camera_alpha as f32, camera.to_array());
         let (mut hand, hand_items) = if title || self.scoping() {
             Default::default()
         } else {
             self.client
                 .frame_batch_reserved_quads
                 .set((additive.len() / 4).saturating_add(entities.len() / 4));
-            self.hand_geometry(camera_alpha)
+            self.hand_geometry_with(camera_alpha, hud_fov, size, frame_view_matrix, posed_bob)
         };
         // GameRenderer.render3dHud: the screen effects after the hand, in
         // its pass (the hand pass draws with `bob * view`).
@@ -4898,7 +4899,6 @@ impl crate::game::ClientGame<'_> {
             self.item_activation_geometry(camera_alpha as f32, view, aspect, &mut hand);
         }
         pr.lap("pr_hand");
-        let hud_fov = self.hud_fov_degrees(camera_alpha as f32, camera.to_array());
         let screen = if title {
             Vec::new()
         } else {
@@ -5145,6 +5145,7 @@ impl crate::game::ClientGame<'_> {
             hand: &hand,
             hand_items: &hand_items,
             hand_fov_degrees: hud_fov,
+            viewmodel: self.client.settings.extras.viewmodel(),
             screen: &screen,
             pack: pack_inputs,
             border,

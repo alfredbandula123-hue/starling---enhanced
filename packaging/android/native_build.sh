@@ -14,7 +14,7 @@
 # NATIVE_CACHE (default ~/.cache/starling-native) keeps horizon-mixins and the build folder with
 # its target between builds: a file a build leaves as it was keeps its time, so Cargo recompiles
 # only the crates the mods change. PROFILE defaults to fast, a release's.
-# ABI selects the Android architecture (default arm64-v8a); VARIANT can be --preview or --dev.
+# ABI selects the Android architecture (default armeabi-v7a); VARIANT can be --preview or --dev.
 set -euo pipefail
 
 MIXINS_GIT=https://github.com/horizon-rust/horizon-mixins
@@ -29,7 +29,7 @@ out=$(cd "$2" && pwd)
 shift 2
 cache=${NATIVE_CACHE:-$HOME/.cache/starling-native}
 profile=${PROFILE:-fast}
-abi=${ABI:-arm64-v8a}
+abi=${ABI:-armeabi-v7a}
 case "$abi" in
   arm64-v8a|armeabi-v7a|x86|x86_64) ;;
   *) fail "unsupported Android ABI: $abi" ;;

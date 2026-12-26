@@ -368,8 +368,117 @@ pub fn near_plane_bounds(
     (min, max)
 }
 
+/// Custom Viewmodel's 16:9 placement, as a shear of the hand's view space: `x' = x + c z`
+/// moves the projected horizontal position by the same amount at every depth (`-c /
+/// (tan(hud_fov / 2) * aspect)`), so the hand keeps its size and shape. On a screen of
+/// `aspect` it moves by `1 - (16 / 9) / aspect` toward the side the hand is on: the right
+/// hand with `left` false, the left hand with `left` true. Zero at 16:9. The world's own
+/// projection is never changed.
+pub fn hand_anchor_shear(left: bool, aspect: f32, hud_fov: f32) -> glam::Mat4 {
+    let mut m = glam::Mat4::IDENTITY;
+    if !(aspect.is_finite() && aspect > 0.0) {
+        return m;
+    }
+    let k = 1.0 - (16.0 / 9.0) / aspect;
+    let k = if left { -k } else { k };
+    if k.abs() < 1.0e-6 {
+        return m;
+    }
+    let tan_half = (hud_fov.to_radians() * 0.5).tan();
+    m.z_axis.x = -k * tan_half * aspect;
+    m
+}
+/// Custom Viewmodel's settings on a hand projection: `scale` percent about the screen
+/// center, then `horizontal` and `vertical` percent of the screen height (`horizontal`
+/// positive right, `vertical` positive up), as clip-space offsets. Only the first-person
+/// hand and held item draw with this; the world and the GUI keep their own projections.
+pub fn viewmodel_projection(
+    mut m: glam::Mat4,
+    aspect: f32,
+    viewmodel: crate::extras::Viewmodel,
+) -> glam::Mat4 {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        1.0
+    };
+    let scale = f32::from(viewmodel.scale) / 100.0;
+    // A percent of the screen height is 2 / 100 in NDC y, and that over the aspect in NDC x.
+    let tx = f32::from(viewmodel.horizontal) / 50.0 / aspect;
+    let ty = f32::from(viewmodel.vertical) / 50.0;
+    m.x_axis.x *= scale;
+    m.y_axis.y *= scale;
+    m.z_axis.x = -tx;
+    m.z_axis.y = -ty;
+    m
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_hand_anchors_like_a_16_9_screen_without_stretching() {
+        use glam::Mat4;
+        let fov = 70.0f32;
+        let v = glam::Vec4::new(0.56, -0.52, -0.72, 1.0);
+        let hand = |aspect: f32| {
+            Mat4::from_cols_array(&super::hand_projection(fov, aspect, 1.0, 512.0))
+        };
+        let base = |aspect: f32| {
+            let c = hand(aspect) * v;
+            c.x / c.w
+        };
+        let anchored = |aspect: f32, left: bool| {
+            let c = hand(aspect) * super::hand_anchor_shear(left, aspect, fov) * v;
+            c.x / c.w
+        };
+        let a16 = 16.0 / 9.0;
+        assert!((anchored(a16, false) - base(a16)).abs() < 1.0e-5);
+        // A wider screen: each hand moves toward its own side edge by the same amount,
+        // the constant clip-space shift `1 - (16/9) / aspect`.
+        let wide = 20.5 / 9.0;
+        let k = 1.0 - a16 / wide;
+        assert!(
+            (anchored(wide, false) - (base(wide) + k)).abs() < 1.0e-4,
+            "right hand"
+        );
+        assert!(
+            (anchored(wide, true) - (base(wide) - k)).abs() < 1.0e-4,
+            "left hand"
+        );
+        // A narrower screen moves them the other way, still by a constant shift.
+        let narrow = 4.0 / 3.0;
+        let k = 1.0 - a16 / narrow;
+        assert!((anchored(narrow, false) - (base(narrow) + k)).abs() < 1.0e-4);
+        assert!((anchored(narrow, true) - (base(narrow) - k)).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn the_viewmodel_projection_moves_and_scales_only_the_hand() {
+        use crate::extras::Viewmodel;
+        use glam::Mat4;
+        let (fov, width, height) = (70.0f32, 2000.0f32, 1000.0f32);
+        let aspect = width / height;
+        let base = Mat4::from_cols_array(&super::hand_projection(fov, width, height, 512.0));
+        let v = glam::Vec4::new(0.56, -0.52, -0.72, 1.0);
+        let ndc = |m: Mat4| {
+            let c = m * v;
+            [c.x / c.w, c.y / c.w]
+        };
+        let b = ndc(base);
+        let d = ndc(super::viewmodel_projection(base, aspect, Viewmodel::default()));
+        assert!((d[0] - b[0]).abs() < 1.0e-6 && (d[1] - b[1]).abs() < 1.0e-6);
+        let vm = Viewmodel {
+            horizontal: 10,
+            vertical: -10,
+            scale: 150,
+        };
+        let q = ndc(super::viewmodel_projection(base, aspect, vm));
+        let tx = 10.0 / 50.0 / aspect;
+        let ty = -10.0 / 50.0;
+        assert!((q[0] - (b[0] * 1.5 + tx)).abs() < 1.0e-5, "{q:?}");
+        assert!((q[1] - (b[1] * 1.5 + ty)).abs() < 1.0e-5, "{q:?}");
+    }
+
     /// A synthetic camera at (0, 64, 0) facing south (yaw 0, +Z), 70° FOV, 16:9, near 0.05, far
     /// 512, reversed Z as the game builds it.
     fn project(at: [f64; 3]) -> Option<[f32; 3]> {

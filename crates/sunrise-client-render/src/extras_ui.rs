@@ -147,10 +147,13 @@ fn steps(page: usize, r: usize) -> bool {
 /// An extra's row: a key's binding, a switch or a choice, greyed while its parent is off.
 pub(crate) fn item_row(item: Item, s: &Settings) -> Row<ExtraRow> {
     let e = &s.extras;
-    let value = match (item.key_name(), item.switch(e)) {
-        (Some(key), _) => Value::Binding(Binding::key(key, item.value(e))),
-        (None, Some(on)) => Value::Switch(on),
-        (None, None) => Value::Choice(item.value(e)),
+    let value = match item {
+        Item::ViewmodelReset => Value::Press,
+        _ => match (item.key_name(), item.switch(e)) {
+            (Some(key), _) => Value::Binding(Binding::key(key, item.value(e))),
+            (None, Some(on)) => Value::Switch(on),
+            (None, None) => Value::Choice(item.value(e)),
+        },
     };
     // A setting of a switch that is off does nothing, so it is greyed out.
     let live = item
@@ -203,7 +206,7 @@ impl Screen for ExtrasScreen {
     fn press(&mut self, s: &mut Settings, row: ExtraRow, back: bool) -> Vec<Output> {
         match row {
             ExtraRow::Item(item) => {
-                item.cycle(&mut s.extras);
+                item.step(&mut s.extras, back);
                 vec![Output::Event(Event::Changed)]
             }
             ExtraRow::Added(page, r) => {
@@ -221,7 +224,7 @@ impl Screen for ExtrasScreen {
     fn wheel_step(&mut self, s: &mut Settings, row: ExtraRow, back: bool) -> Option<Vec<Output>> {
         match row {
             ExtraRow::Item(item) => {
-                item.cycle(&mut s.extras);
+                item.step(&mut s.extras, back);
                 Some(vec![Output::Event(Event::Changed)])
             }
             ExtraRow::Added(page, r) if steps(page, r) => {

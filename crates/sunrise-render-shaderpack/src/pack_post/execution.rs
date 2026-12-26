@@ -96,6 +96,9 @@ pub struct HandInputs<'a> {
     pub fov_degrees: f32,
     pub bob: glam::Mat4,
     pub spin: glam::Mat4,
+    /// Custom Viewmodel: the hand's own scale (1.0 is normal) and its clip-space horizontal and
+    /// vertical offsets, applied to its projection. `[1.0, 0.0, 0.0]` is vanilla's hand.
+    pub viewmodel: [f32; 3],
 }
 
 impl PackPost {
@@ -2304,11 +2307,17 @@ impl PackPost {
         // The hand draws through `gbufferModelView`, which holds the nausea spin the world
         // turns with; the hand doesn't (as vanilla's), so its projection takes the spin out.
         let unspin = hand.bob * hand.spin.inverse() * hand.bob.inverse();
-        let projection = pack_hand::projection(
+        let mut projection = pack_hand::projection(
             hand.fov_degrees,
             size[0] as f32 / size[1].max(1) as f32,
             view.depth_far,
         ) * unspin;
+        // Custom Viewmodel: scale about the screen center and shift the hand's projection.
+        let [scale, tx, ty] = hand.viewmodel;
+        projection.x_axis.x *= scale;
+        projection.y_axis.y *= scale;
+        projection.z_axis.x = -tx;
+        projection.z_axis.y = -ty;
         geometry.prepare(device, queue, hand.vertices, hand.items, projection);
         if geometry.quads > 0 {
             let group = self.bind(device, queue, encoder, &mut pass, size);

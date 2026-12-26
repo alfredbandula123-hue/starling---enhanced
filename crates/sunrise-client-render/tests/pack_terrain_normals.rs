@@ -1590,6 +1590,7 @@ fn fixture_frame(hud: &HudBatch) -> Frame<'_> {
         hand: &[],
         hand_items: &[],
         hand_fov_degrees: 70.0,
+        viewmodel: Default::default(),
         screen: &[],
         pack: Default::default(),
         border: None,

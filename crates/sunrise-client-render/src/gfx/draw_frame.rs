@@ -400,7 +400,15 @@ impl Renderer {
             self.config.height.max(1) as f32,
             frame.depth_far,
         ));
-        let hand_view_proj = hand_projection * frame.posed_bob() * view;
+        // Custom Viewmodel: the hand and held item draw with their own place and size;
+        // the world's projection and the debug crosshair keep the plain hand projection.
+        let hand_aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+        let viewmodel_projection = crate::camera::viewmodel_projection(
+            hand_projection,
+            hand_aspect,
+            frame.viewmodel,
+        );
+        let hand_view_proj = viewmodel_projection * frame.posed_bob() * view;
         let hand_globals = Globals {
             view_proj: hand_view_proj.to_cols_array_2d(),
             ..globals

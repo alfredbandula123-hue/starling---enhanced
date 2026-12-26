@@ -265,6 +265,8 @@ pub struct Frame<'a> {
     /// `CameraRenderState.hudFov`: the hand's own field of view
     /// (`GameRenderer.render3dHud`).
     pub hand_fov_degrees: f32,
+    /// Custom Viewmodel: the first-person hand and held item's own place and size.
+    pub viewmodel: crate::extras::Viewmodel,
     /// Full-screen camera effects drawn over the world and hand, under the HUD.
     pub screen: &'a [crate::screen_effects::ScreenQuad],
     /// What a shader pack's uniforms need from the game.

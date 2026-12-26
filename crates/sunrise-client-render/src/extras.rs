@@ -7,6 +7,7 @@
 use std::path::Path;
 #[path = "extras/starling.rs"]
 mod starling;
+pub use starling::Viewmodel;
 
 pub const FILE: &str = "sunrise-extras.txt";
 /// The name the options screen uses while the shader pack key waits for a key.
@@ -337,6 +338,12 @@ pub enum Item {
     ReproKeys,
     WheelCyclesSettings,
     Pregen,
+    /// Custom viewmodel: the first-person hand's horizontal move, vertical move and size.
+    ViewmodelHorizontal,
+    ViewmodelVertical,
+    ViewmodelScale,
+    /// A button: puts the viewmodel position and size back to their defaults.
+    ViewmodelReset,
     /// Chat options.
     Chat(crate::chat_options::Opt),
 }
@@ -349,6 +356,11 @@ pub fn rows() -> Vec<Result<Item, &'static str>> {
     let mut rows = vec![
         Err("sunrise.extras.header.third_person"),
         Ok(OwnNameTag),
+        Err("sunrise.extras.header.viewmodel"),
+        Ok(ViewmodelHorizontal),
+        Ok(ViewmodelVertical),
+        Ok(ViewmodelScale),
+        Ok(ViewmodelReset),
         Err("sunrise.extras.header.chat"),
         Ok(ChatAnimation),
         Ok(ChatIndicator),
@@ -388,6 +400,10 @@ impl Item {
             Item::ChatIndicator => "sunrise.extras.chat_indicator",
             Item::WheelCyclesSettings => "sunrise.extras.wheel_cycles_settings",
             Item::Pregen => "sunrise.extras.pregen",
+            Item::ViewmodelHorizontal => "sunrise.extras.viewmodel_horizontal",
+            Item::ViewmodelVertical => "sunrise.extras.viewmodel_vertical",
+            Item::ViewmodelScale => "sunrise.extras.viewmodel_scale",
+            Item::ViewmodelReset => "sunrise.extras.viewmodel_reset",
             Item::Chat(o) => o.caption_key(),
         }
     }
@@ -407,6 +423,10 @@ impl Item {
             Item::ChatIndicator => "sunrise.extras.chat_indicator.tooltip",
             Item::WheelCyclesSettings => "sunrise.extras.wheel_cycles_list_settings.tooltip",
             Item::Pregen => "sunrise.extras.pregen.tooltip",
+            Item::ViewmodelHorizontal => "sunrise.extras.viewmodel_horizontal.tooltip",
+            Item::ViewmodelVertical => "sunrise.extras.viewmodel_vertical.tooltip",
+            Item::ViewmodelScale => "sunrise.extras.viewmodel_scale.tooltip",
+            Item::ViewmodelReset => "sunrise.extras.viewmodel_reset.tooltip",
             Item::Chat(o) => o.description_key(),
         }
     }
@@ -435,6 +455,10 @@ impl Item {
             Item::ReproKeys => "Recording shortcuts",
             Item::WheelCyclesSettings => "Scroll wheel changes settings",
             Item::Pregen => "Chunk pregeneration",
+            Item::ViewmodelHorizontal => "Horizontal position",
+            Item::ViewmodelVertical => "Vertical position",
+            Item::ViewmodelScale => "Scale",
+            Item::ViewmodelReset => "Reset viewmodel",
             Item::Chat(o) => o.caption(),
         }
     }
@@ -484,6 +508,18 @@ impl Item {
             Item::WheelCyclesSettings => {
                 "The scroll wheel over a button in the settings changes its value, as in vanilla. Off, the wheel only scrolls the list."
             }
+            Item::ViewmodelHorizontal => {
+                "Moves the first-person hand and held item left or right, in percent of the screen height."
+            }
+            Item::ViewmodelVertical => {
+                "Moves the first-person hand and held item up or down, in percent of the screen height."
+            }
+            Item::ViewmodelScale => {
+                "The size of the first-person hand and held item, in percent. 100% is the normal size."
+            }
+            Item::ViewmodelReset => {
+                "Puts the viewmodel position and scale back to their defaults."
+            }
         }
     }
     /// The frame-time cost the main switch of an extra shows.
@@ -521,8 +557,19 @@ impl Item {
     }
     /// The value of the other items, as their button shows it.
     pub fn value(self, e: &Extras) -> String {
+        let signed_percent = |v: i8| {
+            if v > 0 {
+                format!("+{v}%")
+            } else {
+                format!("{v}%")
+            }
+        };
         match self {
             Item::ShaderPackKey => crate::keybinds::display_name(&e.shader_pack_key).plain(),
+            Item::ViewmodelHorizontal => signed_percent(e.viewmodel().horizontal),
+            Item::ViewmodelVertical => signed_percent(e.viewmodel().vertical),
+            Item::ViewmodelScale => format!("{}%", e.viewmodel().scale),
+            Item::ViewmodelReset => String::new(),
             other => match other.switch(e) {
                 Some(true) => crate::lang::get_or("On", "On"),
                 _ => crate::lang::get_or("Off", "Off"),
@@ -544,8 +591,22 @@ impl Item {
             Item::ReproKeys => e.repro_keys = !e.repro_keys,
             Item::WheelCyclesSettings => e.wheel_cycles_settings = !e.wheel_cycles_settings,
             Item::Pregen => e.pregen = !e.pregen,
+            Item::ViewmodelHorizontal => e.step_viewmodel_horizontal(false),
+            Item::ViewmodelVertical => e.step_viewmodel_vertical(false),
+            Item::ViewmodelScale => e.step_viewmodel_scale(false),
+            Item::ViewmodelReset => e.reset_viewmodel(),
             Item::Chat(o) => o.cycle(&mut e.chat),
             Item::ShaderPackKey => {}
+        }
+    }
+    /// A click on any row: the viewmodel rows step or reset, the others toggle.
+    pub fn step(self, e: &mut Extras, back: bool) {
+        match self {
+            Item::ViewmodelHorizontal => e.step_viewmodel_horizontal(back),
+            Item::ViewmodelVertical => e.step_viewmodel_vertical(back),
+            Item::ViewmodelScale => e.step_viewmodel_scale(back),
+            Item::ViewmodelReset => e.reset_viewmodel(),
+            other => other.cycle(e),
         }
     }
     /// The key name the options screen waits on for a key item.
