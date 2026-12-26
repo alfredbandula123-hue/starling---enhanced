@@ -75,7 +75,7 @@ automatic backend benchmark, change the selected graphics API or add a 32-bit AP
 
 Run `python tools/test_android_diagnostics.py` to test the production writers,
 exporter, tombstone parser, frame summaries and span aggregation on the host.
-Build an ARM64 APK with `python packaging/android/build_apk.py` for device tests.
+Build an ARM64 APK with `python packaging/android/build_apk.py --abi arm64-v8a` for device tests.
 
 ## Resource installation
 

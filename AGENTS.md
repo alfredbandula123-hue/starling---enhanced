@@ -25,7 +25,7 @@
 - Build **`armeabi-v7a` (ARMv7) APKs only**. Never ship arm64-only code as the only path.
 - Prioritise: low memory use, low CPU use, smooth chunk loading, stable rendering, reliable touch
   controls, ARMv7 native library compatibility.
-- `arm64-v8a` is the default ABI of `build_apk.py`; always pass `--abi armeabi-v7a`.
+- `build_apk.py` and `native_build.sh` default to `armeabi-v7a`; pass `--abi arm64-v8a` only for an arm64 build.
 - On ARMv7 the legacy whole-game native-mod build service is disabled (`SERVICE_SUPPORTED` is
   `aarch64` only). Native mods go through **Compile v2** (per-mod libraries from the mod store),
   which needs an APK built with `RUSTFLAGS=-C prefer-dynamic` and `tools/android_native_sdk.py prepare`.

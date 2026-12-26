@@ -27,14 +27,13 @@ Install the Android SDK/NDK pinned in `packaging/android/build_apk.py`, a JDK,
 python packaging/android/build_apk.py --abi armeabi-v7a --dev
 ```
 
-`--abi arm64-v8a` preserves the default build. Each APK contains only its selected
+The default ABI is `armeabi-v7a`; `--abi arm64-v8a` builds arm64. Each APK contains only its selected
 ABI. The ARMv7 Java launchers and C++ runtime are 32-bit, and resource preparation
 selects the pinned Android ARM32 OpenJDK 25 archive with SHA-256 verification.
 Every architecture follows the same Preview/debug/release signing rules and
 profile selection. Tagged releases are published once, with all four APKs and
 one shared Starling Visuals archive, only in the existing release repository.
-PR and fork builds never publish releases. ARM64 is only the local command's
-default ABI. Manual native-mod APK builds also receive the selected ABI and
+PR and fork builds never publish releases. Manual native-mod APK builds also receive the selected ABI and
 variant, with separate build caches for each architecture; the separate native-mod
 prebuilt-library service retains its existing scope.
 

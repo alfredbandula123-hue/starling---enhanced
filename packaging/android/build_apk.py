@@ -16,8 +16,8 @@ horizon-prepare makes from the player's own copy are made on the phone, or copie
     python3 packaging/android/build_apk.py --preview       # Enhanced A3 test build (package .preview), the CI build
 
 Needs the Android SDK (ANDROID_HOME, else the default folder) with the build-tools, platform and
-NDK pinned below, the aarch64-linux-android Rust target, cargo-ndk and a JDK (javac, keytool,
-apksigner), of the pinned Java major (currently 25). Original exporters are compiled
+NDK pinned below, the Rust target of the ABI (armv7-linux-androideabi by default; pass --abi for
+another), cargo-ndk and a JDK (javac, keytool, apksigner), of the pinned Java major (currently 25). Original exporters are compiled
 on the host against checksum-pinned jars, which are never packaged. Without
 HORIZON_ANDROID_KEYSTORE it signs with a debug key kept in target/android.
 """
@@ -53,8 +53,9 @@ TARGET_SDK = 35
 PLATFORM = 36
 BUILD_TOOLS = "35.0.0"
 NDK = "28.2.13676358"
-ABI = "arm64-v8a"
-TRIPLE = "aarch64-linux-android"
+# Enhanced A3 ships ARMv7 (Redmi A3): the default matches the phone. Pass --abi arm64-v8a for arm64.
+ABI = "armeabi-v7a"
+TRIPLE = "armv7-linux-androideabi"
 # Rust target, NDK compiler prefix and NDK C++ runtime directory differ on ARMv7.
 TARGETS = {
     "arm64-v8a": (TRIPLE, TRIPLE, TRIPLE),
@@ -379,8 +380,8 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
     application_id = APPLICATION_ID + suffix
     label = LABEL + label_suffix
     manifest = manifest.replace("@APPLICATION_ID@", application_id).replace("@LABEL@", label)
-    if abi != ABI:
-        # Additional architectures may expose GLES only. Validate actual GPU limits.
+    if abi != "arm64-v8a":
+        # Non-arm64 architectures may expose GLES only. Validate actual GPU limits.
         manifest = manifest.replace('android:version="0x400003" android:required="true"',
                                     'android:version="0x400003" android:required="false"')
     (out / "AndroidManifest.xml").write_text(manifest, encoding="utf-8")
@@ -530,7 +531,7 @@ def main():
         "--preview", action="store_true",
         help=f"Enhanced A3 test build ({APPLICATION_ID}{VARIANTS['preview'][0]}), the CI build",
     )
-    parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
+    parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: armeabi-v7a)")
     args = parser.parse_args()
     triple, _, _ = TARGETS[args.abi]
 
