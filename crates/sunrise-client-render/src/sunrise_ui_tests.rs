@@ -49,10 +49,61 @@ fn the_pages_are_graphics_then_pack_options_gameplay_and_tools() {
         Tab::PackOptions,
         Tab::Graphics(G::Advanced),
         Tab::Graphics(G::Hdr),
+        Tab::Interface,
         Tab::Gameplay,
         Tab::Tools,
     ];
     assert_eq!(ids, want);
+}
+
+/// Independent GUI Scaling: one group for each interface, each with its own enable switch,
+/// percent slider and reset, and an action changes only that interface.
+#[test]
+fn independent_gui_scaling_has_a_group_and_own_controls_for_each_interface() {
+    use crate::extras::GuiInterface as I;
+    let mut s = Settings::default();
+    let sheet = sheet_of(&s, Tab::Interface);
+    assert_eq!(sheet.groups.len(), I::ALL.len());
+    let mut screen = SunriseScreen::default();
+    for (i, interface) in I::ALL.into_iter().enumerate() {
+        let group = &sheet.groups[i];
+        assert_eq!(group.name, interface.caption_key());
+        assert_eq!(group.rows.len(), 3);
+        let enable = SunriseRow::GuiScale(GuiScaleRow::Enable(interface));
+        let scale = SunriseRow::GuiScale(GuiScaleRow::Scale(interface));
+        let reset = SunriseRow::GuiScale(GuiScaleRow::Reset(interface));
+        assert_eq!(group.rows[0].id, enable);
+        assert_eq!(group.rows[1].id, scale);
+        assert_eq!(group.rows[2].id, reset);
+        assert!(matches!(group.rows[0].value, Value::Switch(false)));
+        assert!(matches!(group.rows[1].value, Value::Slider { .. }));
+        assert!(matches!(group.rows[2].value, Value::Press));
+        let (lo, hi) = interface.range();
+        screen.slide(&mut s, scale, 0.0);
+        assert_eq!(s.extras.gui_scale(interface).percent, lo);
+        screen.slide(&mut s, scale, 1.0);
+        assert_eq!(s.extras.gui_scale(interface).percent, hi);
+        screen.press(&mut s, enable, false);
+        assert!(s.extras.gui_scale(interface).enabled);
+        assert_eq!(s.extras.gui_scale_factor(interface), f32::from(hi) / 100.0);
+        // Every other interface stays off at 100%.
+        for other in I::ALL.into_iter().filter(|other| *other != interface) {
+            assert_eq!(s.extras.gui_scale(other), crate::extras::GuiScale::default());
+        }
+        screen.press(&mut s, reset, false);
+        assert_eq!(s.extras.gui_scale(interface), crate::extras::GuiScale::default());
+        assert_eq!(s.extras.gui_scale_factor(interface), 1.0);
+    }
+    // Wheel steps the percent by one and clamps at the ends.
+    let hotbar = SunriseRow::GuiScale(GuiScaleRow::Scale(I::Hotbar));
+    for _ in 0..100 {
+        screen.wheel_step(&mut s, hotbar, false);
+    }
+    assert_eq!(s.extras.gui_scale(I::Hotbar).percent, 125);
+    for _ in 0..100 {
+        screen.wheel_step(&mut s, hotbar, true);
+    }
+    assert_eq!(s.extras.gui_scale(I::Hotbar).percent, 50);
 }
 
 /// General has Sunrise's preset first and no vanilla preset, and Brightness is under Display.

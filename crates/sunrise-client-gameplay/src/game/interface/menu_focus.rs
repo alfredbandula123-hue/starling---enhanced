@@ -1243,7 +1243,15 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         if let Some(focus) = self.client.menu_focus.focus {
+            let screen = if self.client.server_packs.0.prompt.is_some() || self.client.book.is_some()
+            {
+                Screen::Playing
+            } else {
+                self.client.screen
+            };
+            let scope = self.begin_ui_scale(batch, screen);
             key_focus::draw_outline(&self.client.gui.atlas, batch, focus);
+            self.end_ui_scale(batch, scope);
         }
     }
 

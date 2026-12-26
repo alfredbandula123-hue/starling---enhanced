@@ -171,6 +171,136 @@ impl Extras {
         self.set_viewmodel_vertical(d.vertical);
         self.set_viewmodel_scale(d.scale);
     }
+    /// Removes one of Starling's lines, wherever it is.
+    fn remove_starling_value(&mut self, key: &str) {
+        self.unknown.retain(|(k, _)| k != key);
+    }
+}
+
+/// Enhanced A3's Independent GUI Scaling: each of these interfaces has its own size,
+/// separate from the global GUI scale and from the other interfaces. `100%` is the normal size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuiInterface {
+    Inventory,
+    Pause,
+    Chat,
+    PlayerHud,
+    Hotbar,
+    HealthHunger,
+    OtherMenus,
+    Creative,
+}
+impl GuiInterface {
+    pub const ALL: [Self; 8] = [
+        Self::Inventory,
+        Self::Pause,
+        Self::Chat,
+        Self::PlayerHud,
+        Self::Hotbar,
+        Self::HealthHunger,
+        Self::OtherMenus,
+        Self::Creative,
+    ];
+    /// The line in `sunrise-extras.txt` that keeps this interface's setting.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Inventory => "guiScale.inventory",
+            Self::Pause => "guiScale.pause",
+            Self::Chat => "guiScale.chat",
+            Self::PlayerHud => "guiScale.playerHud",
+            Self::Hotbar => "guiScale.hotbar",
+            Self::HealthHunger => "guiScale.healthHunger",
+            Self::OtherMenus => "guiScale.otherMenus",
+            Self::Creative => "guiScale.creative",
+        }
+    }
+    pub const fn caption_key(self) -> &'static str {
+        match self {
+            Self::Inventory => "sunrise.gui_scaling.interface.inventory",
+            Self::Pause => "sunrise.gui_scaling.interface.pause",
+            Self::Chat => "sunrise.gui_scaling.interface.chat",
+            Self::PlayerHud => "sunrise.gui_scaling.interface.player_hud",
+            Self::Hotbar => "sunrise.gui_scaling.interface.hotbar",
+            Self::HealthHunger => "sunrise.gui_scaling.interface.health_hunger",
+            Self::OtherMenus => "sunrise.gui_scaling.interface.other_menus",
+            Self::Creative => "sunrise.gui_scaling.interface.creative",
+        }
+    }
+    /// The allowed percent range, low to high. The hotbar stops at 125% so a larger hotbar
+    /// cannot reach up over the health and hunger rows.
+    pub const fn range(self) -> (u8, u8) {
+        match self {
+            Self::Hotbar => (50, 125),
+            _ => (50, 150),
+        }
+    }
+}
+/// One interface's Independent GUI Scaling setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuiScale {
+    pub enabled: bool,
+    pub percent: u8,
+}
+impl Default for GuiScale {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            percent: 100,
+        }
+    }
+}
+impl Extras {
+    /// One interface's setting. When off it is the normal GUI scale; a bad or missing line
+    /// keeps the default.
+    pub fn gui_scale(&self, interface: GuiInterface) -> GuiScale {
+        let d = GuiScale::default();
+        let Some(value) = self.starling_value(interface.key()) else {
+            return d;
+        };
+        let (lo, hi) = interface.range();
+        let mut out = d;
+        match value.split_once(':') {
+            Some((enabled, percent)) => {
+                out.enabled = matches!(enabled.trim(), "on" | "true");
+                if let Ok(v) = percent.trim().parse::<i32>() {
+                    out.percent = v.clamp(i32::from(lo), i32::from(hi)) as u8;
+                }
+            }
+            None => out.enabled = matches!(value, "on" | "true"),
+        }
+        out
+    }
+    /// Turns one interface's own scaling on or off, keeping its percent.
+    pub fn set_gui_scale_enabled(&mut self, interface: GuiInterface, on: bool) {
+        let cur = self.gui_scale(interface);
+        self.set_starling_value(
+            interface.key(),
+            &format!("{}:{}", if on { "on" } else { "off" }, cur.percent),
+        );
+    }
+    /// Sets one interface's percent, clamped to its range.
+    pub fn set_gui_scale_percent(&mut self, interface: GuiInterface, percent: u8) {
+        let (lo, hi) = interface.range();
+        let percent = percent.clamp(lo, hi);
+        let enabled = self.gui_scale(interface).enabled;
+        self.set_starling_value(
+            interface.key(),
+            &format!("{}:{}", if enabled { "on" } else { "off" }, percent),
+        );
+    }
+    /// Puts one interface back to the normal size, with its own scaling off.
+    pub fn reset_gui_scale(&mut self, interface: GuiInterface) {
+        self.remove_starling_value(interface.key());
+    }
+    /// The factor to draw and hit-test `interface` at: `1.0` while its scaling is off.
+    pub fn gui_scale_factor(&self, interface: GuiInterface) -> f32 {
+        let g = self.gui_scale(interface);
+        if g.enabled {
+            f32::from(g.percent) / 100.0
+        } else {
+            1.0
+        }
+    }
 }
 
 #[cfg(test)]
@@ -241,6 +371,53 @@ mod tests {
         let bad = Extras::parse("viewmodelHorizontal:x\nviewmodelScale:300\n");
         assert_eq!(bad.viewmodel().horizontal, 0);
         assert_eq!(bad.viewmodel().scale, 200);
+    }
+
+    #[test]
+    fn gui_scaling_settings_are_independent_clamped_and_persist() {
+        let dir = std::env::temp_dir().join(format!("extras-guiscale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut e = Extras::default();
+        for interface in GuiInterface::ALL {
+            let g = e.gui_scale(interface);
+            assert!(!g.enabled);
+            assert_eq!(g.percent, 100);
+            assert_eq!(e.gui_scale_factor(interface), 1.0);
+        }
+        e.set_gui_scale_percent(GuiInterface::Inventory, 85);
+        // A percent does nothing while the interface is off.
+        assert_eq!(e.gui_scale_factor(GuiInterface::Inventory), 1.0);
+        e.set_gui_scale_enabled(GuiInterface::Inventory, true);
+        assert_eq!(e.gui_scale_factor(GuiInterface::Inventory), 0.85);
+        // The other interfaces keep their own values.
+        assert!(!e.gui_scale(GuiInterface::Pause).enabled);
+        assert_eq!(e.gui_scale_factor(GuiInterface::Pause), 1.0);
+        // Percent clamps to each interface's range, and the hotbar has its own top.
+        e.set_gui_scale_percent(GuiInterface::Hotbar, 250);
+        assert_eq!(e.gui_scale(GuiInterface::Hotbar).percent, 125);
+        e.set_gui_scale_percent(GuiInterface::Hotbar, 1);
+        assert_eq!(e.gui_scale(GuiInterface::Hotbar).percent, 50);
+        e.set_gui_scale_enabled(GuiInterface::Chat, true);
+        e.set_gui_scale_percent(GuiInterface::Chat, 90);
+        e.save(&dir);
+        let mut read = Extras::load(&dir);
+        assert_eq!(read.gui_scale(GuiInterface::Inventory).percent, 85);
+        assert!(read.gui_scale(GuiInterface::Inventory).enabled);
+        assert!(read.gui_scale(GuiInterface::Chat).enabled);
+        assert_eq!(read.gui_scale_factor(GuiInterface::Chat), 0.9);
+        assert!(!read.gui_scale(GuiInterface::Hotbar).enabled);
+        // Reset removes only that interface's line and returns it to normal.
+        read.reset_gui_scale(GuiInterface::Inventory);
+        read.save(&dir);
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(!text.contains("guiScale.inventory:"), "{text}");
+        assert!(text.contains("guiScale.chat:on:90"), "{text}");
+        let read = Extras::load(&dir);
+        assert_eq!(read.gui_scale(GuiInterface::Inventory), GuiScale::default());
+        assert_eq!(read.gui_scale_factor(GuiInterface::Inventory), 1.0);
+        assert_eq!(read.gui_scale(GuiInterface::Chat).percent, 90);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

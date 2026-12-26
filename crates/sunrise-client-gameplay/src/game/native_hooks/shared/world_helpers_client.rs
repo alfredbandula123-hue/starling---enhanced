@@ -240,6 +240,7 @@ impl<'g> crate::game::ClientGame<'g> {
         }
         let start = batch.vertices.len();
         self.draw_gui_layer_body(batch, body, vanilla);
+        self.scale_hud_layer(id, batch, start);
         self.apply_gui_status_heights();
         if let Some(bounds) = batch.visible_vertex_bounds(start) {
             if status_row {

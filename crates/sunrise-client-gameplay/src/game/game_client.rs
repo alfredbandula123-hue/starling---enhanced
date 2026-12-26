@@ -2944,6 +2944,8 @@ impl crate::game::ClientGame<'_> {
             self.update_remote_skins();
             self.publish_tab_object_skins();
         }
+        // Enhanced A3: the open screen and its widgets draw and hit-test at its own GUI scale.
+        let scale_scope = self.begin_ui_scale(&mut batch, screen);
         let drawn = self.draw_screen_with_pre_hook(&mut batch);
         let mut region_screen = None;
         match screen {
@@ -2980,7 +2982,8 @@ impl crate::game::ClientGame<'_> {
                 );
             }
             Screen::GameModeSwitcher => {
-                self.update_gamemode_switcher_hover(w, h);
+                let (sw, sh) = (batch.width, batch.height);
+                self.update_gamemode_switcher_hover(sw, sh);
                 self.draw_gamemode_switcher(&mut batch);
             }
             Screen::Dead => self.draw_death_screen(&mut batch),
@@ -3016,6 +3019,7 @@ impl crate::game::ClientGame<'_> {
         // point and fire `draw_overlay_screen_with_post_hook` in `hud_with_reload`.
         self.publish_screen_regions(&batch, region_screen);
         self.draw_screen_with_post_hook(&mut batch);
+        self.end_ui_scale(&mut batch, scale_scope);
         self.draw_saving_indicator(&mut batch);
         if self.client.server_packs.0.prompt.is_none() {
             self.remote_hud(&mut batch);
@@ -5760,7 +5764,8 @@ impl crate::game::ClientGame<'_> {
     /// on a phone, nothing elsewhere).
     pub(in crate::game) fn in_interface(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let [ox, oy] = self.interface_origin();
-        (x - ox, y - oy)
+        let f = self.active_screen_ui_scale().max(0.01);
+        ((x - ox) / f, (y - oy) / f)
     }
     /// The title remains the no-level sentinel while debug options or a mod's
     /// screen covers it. Only UI dispatch ignores it; world loading and

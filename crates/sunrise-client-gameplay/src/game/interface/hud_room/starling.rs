@@ -4,9 +4,28 @@
 
 #[allow(unused_imports)]
 use super::*;
-use sunrise_client::hud::HudBatch;
-#[cfg(target_os = "android")]
+use sunrise_client::extras::GuiInterface;
+use sunrise_client::hud::{HudBatch, UiScaleView};
 use sunrise_gameplay_common::game::Screen;
+
+/// The view used while an interface draws at its own scale (see
+/// [`ClientGame::begin_ui_scale`]); it ends with [`ClientGame::end_ui_scale`].
+pub(in crate::game) struct UiScaleScope {
+    start: usize,
+    factor: f32,
+    view: Option<UiScaleView>,
+}
+
+/// Which edge an independently scaled HUD layer stays attached to.
+#[derive(Clone, Copy)]
+enum HudAnchor {
+    BottomCenter,
+    BottomLeft,
+    Center,
+    TopCenter,
+    TopRight,
+    RightCenter,
+}
 
 /// The HUD works in local safe-area coordinates. Move its vertices and item
 /// scissors back into the full frame after drawing it.
@@ -59,9 +78,135 @@ impl HudArea {
 }
 
 impl crate::game::ClientGame<'_> {
+    /// Enhanced A3 Independent GUI Scaling: the factor one interface draws and hit-tests at.
+    pub(in crate::game) fn gui_interface_scale(&self, interface: GuiInterface) -> f32 {
+        self.client.settings.extras.gui_scale_factor(interface)
+    }
+
+    /// The factor for one screen; `1.0` for a screen it does not scale. The settings screen
+    /// stays at the normal scale so its own sliders and controls keep their places while the
+    /// scale sliders are dragged.
+    pub(in crate::game) fn screen_ui_scale(&self, screen: Screen) -> f32 {
+        match screen {
+            Screen::Inventory => self.gui_interface_scale(GuiInterface::Inventory),
+            Screen::Paused => self.gui_interface_scale(GuiInterface::Pause),
+            Screen::Chat => self.gui_interface_scale(GuiInterface::Chat),
+            Screen::Creative => self.gui_interface_scale(GuiInterface::Creative),
+            Screen::Dead
+            | Screen::Stats
+            | Screen::Advancements
+            | Screen::WorldOptions
+            | Screen::Friends
+            | Screen::Social
+            | Screen::ServerLinks
+            | Screen::ConfirmLink
+            | Screen::DemoIntro
+            | Screen::DialogWarning
+            | Screen::CommandBlock
+            | Screen::BlockEditor
+            | Screen::GameModeSwitcher => self.gui_interface_scale(GuiInterface::OtherMenus),
+            Screen::Playing
+            | Screen::Options
+            | Screen::Win
+            | Screen::DebugOptions
+            | Screen::Mod => 1.0,
+        }
+    }
+
+    /// The scale of the screen whose input is handled now. A pack prompt or a book replaces
+    /// the open screen while it is shown, so nothing is scaled then.
+    pub(in crate::game) fn active_screen_ui_scale(&self) -> f32 {
+        let screen = if self.client.server_packs.0.prompt.is_some() || self.client.book.is_some()
+        {
+            Screen::Playing
+        } else {
+            self.client.screen
+        };
+        self.screen_ui_scale(screen)
+    }
+
+    /// Starts drawing a screen at its own scale; pair with [`Self::end_ui_scale`].
+    pub(in crate::game) fn begin_ui_scale(
+        &self,
+        batch: &mut HudBatch,
+        screen: Screen,
+    ) -> UiScaleScope {
+        let factor = self.screen_ui_scale(screen);
+        let start = batch.vertices.len();
+        let view = (factor != 1.0).then(|| batch.begin_ui_scale(factor));
+        UiScaleScope {
+            start,
+            factor,
+            view,
+        }
+    }
+
+    pub(in crate::game) fn end_ui_scale(&self, batch: &mut HudBatch, scope: UiScaleScope) {
+        if let Some(view) = scope.view {
+            batch.end_ui_scale(scope.start, view, scope.factor);
+        }
+    }
+
+    /// Scales one HUD layer's draws since `start` (the vanilla layer's own geometry) about the
+    /// edge it belongs to, keeping each part in place and clear of the others.
+    pub(in crate::game) fn scale_hud_layer(
+        &self,
+        layer: &str,
+        batch: &mut HudBatch,
+        start: usize,
+    ) {
+        use GuiInterface as I;
+        use HudAnchor as A;
+        let (interface, anchor) = match layer {
+            "minecraft:hotbar" | "minecraft:contextual_info_bar" => (I::Hotbar, A::BottomCenter),
+            "minecraft:player_health"
+            | "minecraft:armor_level"
+            | "minecraft:food_level"
+            | "minecraft:vehicle_health"
+            | "minecraft:air_level" => {
+                let f = self.gui_interface_scale(I::HealthHunger);
+                if f == 1.0 {
+                    return;
+                }
+                let (w, h) = (batch.width, batch.height);
+                // Keep the rows just above the hotbar, however either one is scaled.
+                let hotbar = self.gui_interface_scale(I::Hotbar);
+                batch.scale_ui_since(start, w / 2.0, h - 22.0, f, f);
+                batch.translate_ui_since(start, 0.0, 22.0 * (1.0 - hotbar));
+                return;
+            }
+            "minecraft:chat" => (I::Chat, A::BottomLeft),
+            "minecraft:crosshair" => (I::PlayerHud, A::Center),
+            "minecraft:effects" => (I::PlayerHud, A::TopRight),
+            "minecraft:boss_overlay" => (I::PlayerHud, A::TopCenter),
+            "minecraft:selected_item_name"
+            | "minecraft:overlay_message"
+            | "minecraft:subtitle_overlay" => (I::PlayerHud, A::BottomCenter),
+            "minecraft:title" => (I::PlayerHud, A::Center),
+            "minecraft:scoreboard_sidebar" => (I::PlayerHud, A::RightCenter),
+            "minecraft:tab_list" => (I::PlayerHud, A::TopCenter),
+            _ => return,
+        };
+        let f = self.gui_interface_scale(interface);
+        if f == 1.0 {
+            return;
+        }
+        let (w, h) = (batch.width, batch.height);
+        let (cx, cy) = match anchor {
+            A::BottomCenter => (w / 2.0, h),
+            A::BottomLeft => (0.0, h),
+            A::Center => (w / 2.0, h / 2.0),
+            A::TopCenter => (w / 2.0, 0.0),
+            A::TopRight => (w, 0.0),
+            A::RightCenter => (w, h / 2.0),
+        };
+        batch.scale_ui_since(start, cx, cy, f, f);
+    }
+
     pub(in crate::game) fn interface_point(&self, p: [f32; 2], scale: f32) -> (f32, f32) {
         let [x, y] = self.interface_origin();
-        (p[0] / scale - x, p[1] / scale - y)
+        let f = self.active_screen_ui_scale().max(0.01);
+        (p[0] / scale - x / f, p[1] / scale - y / f)
     }
 
     pub(in crate::game) fn interface_window_point(
@@ -70,9 +215,10 @@ impl crate::game::ClientGame<'_> {
         scale: f32,
     ) -> winit::dpi::PhysicalPosition<f64> {
         let [x, y] = self.interface_origin();
+        let f = self.active_screen_ui_scale().max(0.01);
         winit::dpi::PhysicalPosition::new(
-            f64::from((point.0 + x) * scale),
-            f64::from((point.1 + y) * scale),
+            f64::from((point.0 + x / f) * scale),
+            f64::from((point.1 + y / f) * scale),
         )
     }
 
@@ -94,6 +240,12 @@ impl crate::game::ClientGame<'_> {
         let [left, top, right, bottom] = self.interface_insets(&batch);
         batch.width -= left + right;
         batch.height -= top + bottom;
+        let f = self.active_screen_ui_scale();
+        if f != 1.0 {
+            batch.scale *= f;
+            batch.width /= f;
+            batch.height /= f;
+        }
         batch
     }
 
@@ -117,8 +269,11 @@ impl crate::game::ClientGame<'_> {
         self.draw_touch(batch);
 
         let area = self.interface_area(batch);
+        let chat = self.client.screen == Screen::Chat;
+        let scope = self.begin_ui_scale(batch, if chat { Screen::Chat } else { Screen::Playing });
         self.draw_chat_bar(batch);
         self.draw_command_prompt(batch);
+        self.end_ui_scale(batch, scope);
         area.finish(batch);
     }
 
@@ -172,8 +327,9 @@ impl crate::game::ClientGame<'_> {
             let [x, y, _, _] = self.interface_insets(&full);
             let [old_x, old_y] =
                 std::mem::replace(&mut self.client.chat_ui.interface_origin, [x, y]);
-            self.client.cursor.0 += old_x - x;
-            self.client.cursor.1 += old_y - y;
+            let f = self.active_screen_ui_scale().max(0.01);
+            self.client.cursor.0 += (old_x - x) / f;
+            self.client.cursor.1 += (old_y - y) / f;
         }
         #[cfg(not(target_os = "android"))]
         let _ = size;

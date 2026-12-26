@@ -7,7 +7,7 @@
 use std::path::Path;
 #[path = "extras/starling.rs"]
 mod starling;
-pub use starling::Viewmodel;
+pub use starling::{GuiInterface, GuiScale, Viewmodel};
 
 pub const FILE: &str = "sunrise-extras.txt";
 /// The name the options screen uses while the shader pack key waits for a key.

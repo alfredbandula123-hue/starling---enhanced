@@ -651,12 +651,18 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let [left, top, right, bottom] = self.hud_safe_insets(&b);
+        let hotbar_scale = self
+            .client
+            .settings
+            .extras
+            .gui_scale_factor(sunrise_client::extras::GuiInterface::Hotbar)
+            .max(0.01);
         if t.phase == TouchPhase::Started
             && !self.client.mobile.controls.control_at_point(n)
             && let Some(slot) = sunrise_client::android_controls::hotbar_slot(
-                b.width - left - right,
-                b.height - top - bottom,
-                [p[0] - left, p[1] - top],
+                (b.width - left - right) / hotbar_scale,
+                (b.height - top - bottom) / hotbar_scale,
+                [(p[0] - left) / hotbar_scale, (p[1] - top) / hotbar_scale],
             )
         {
             self.selected = slot;

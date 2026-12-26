@@ -5,7 +5,7 @@
 //! stay in the screen they come from: this one hosts them, adds the rows that open other pages,
 //! and keeps Undo to what the graphics screen and the pack list put back.
 use crate::{
-    extras::Item as ExtraItem,
+    extras::{GuiInterface, Item as ExtraItem},
     extras_ui::{self, ExtraRow, ExtrasScreen},
     graphics_ui::{self, GraphicsScreen},
     lang,
@@ -28,6 +28,9 @@ const GAMEPLAY: &str = "sunrise.settings.tab.gameplay";
 const TOOLS: &str = "sunrise.settings.tab.tools";
 const TOOLS_ABOUT: &str = "sunrise.settings.tab.tools.about";
 const EXTRAS: &str = "sunrise.settings.tab.extras";
+/// Enhanced A3's Independent GUI Scaling page.
+const INTERFACE: &str = "sunrise.settings.tab.interface";
+const INTERFACE_ABOUT: &str = "sunrise.settings.tab.interface.about";
 /// The Shaders page's row to the picked pack's own settings (that page's name).
 const SHADER_OPTIONS: &str = "sunrise.pages.shader_options";
 
@@ -43,11 +46,13 @@ pub enum Tab {
     Tools,
     /// The pages crates register for Sunrise Settings.
     Extras,
+    /// Enhanced A3's Independent GUI Scaling.
+    Interface,
 }
 
 /// The pages, in order. Starling: a phone's Display page (orientation, aspect ratio, the camera
 /// cutout and safe zones) after General, as the graphics screen lists it (`Page::ALL`).
-pub const TABS: [Tab; 10 + cfg!(target_os = "android") as usize] = {
+pub const TABS: [Tab; 11 + cfg!(target_os = "android") as usize] = {
     use graphics_ui::Page as G;
     [
         Tab::Graphics(G::General),
@@ -59,11 +64,20 @@ pub const TABS: [Tab; 10 + cfg!(target_os = "android") as usize] = {
         Tab::PackOptions,
         Tab::Graphics(G::Advanced),
         Tab::Graphics(G::Hdr),
+        Tab::Interface,
         Tab::Gameplay,
         Tab::Tools,
         Tab::Extras,
     ]
 };
+
+/// One row of the Independent GUI Scaling page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GuiScaleRow {
+    Enable(GuiInterface),
+    Scale(GuiInterface),
+    Reset(GuiInterface),
+}
 
 /// A row, by the screen it comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +95,8 @@ pub(crate) enum SunriseRow {
     NoPackOptions,
     /// Opens another options page.
     Open(Page),
+    /// Enhanced A3's Independent GUI Scaling.
+    GuiScale(GuiScaleRow),
 }
 
 /// The screen: the screens whose rows it hosts, and what it needs from the options screen.
@@ -267,6 +283,12 @@ impl Screen for SunriseScreen {
                     let groups = groups.map(|g| g.map_id(SunriseRow::Extra)).collect();
                     sheet(tab, lang::get(GAMEPLAY), extras.about, groups)
                 }
+                Tab::Interface => sheet(
+                    tab,
+                    lang::get(INTERFACE),
+                    lang::get(INTERFACE_ABOUT),
+                    gui_scaling_groups(s),
+                ),
                 Tab::Tools => {
                     let about = lang::get(TOOLS_ABOUT);
                     sheet(tab, lang::get(TOOLS), about, vec![group(Self::tools())])
@@ -310,6 +332,7 @@ impl Screen for SunriseScreen {
                 }
             }
             SunriseRow::Open(page) => vec![Output::Push(page)],
+            SunriseRow::GuiScale(row) => gui_scale_press(s, row),
         }
     }
     fn slide(&mut self, s: &mut Settings, row: SunriseRow, position: f64) {
@@ -320,6 +343,12 @@ impl Screen for SunriseScreen {
                 self.graphics.slide(s, item, position);
             }
             SunriseRow::Extra(row) => self.extras.slide(s, row, position),
+            SunriseRow::GuiScale(GuiScaleRow::Scale(interface)) => {
+                let (lo, hi) = interface.range();
+                let span = f64::from(hi - lo);
+                let percent = (f64::from(lo) + position.clamp(0.0, 1.0) * span).round() as u8;
+                s.extras.set_gui_scale_percent(interface, percent);
+            }
             _ => {}
         }
     }
@@ -332,6 +361,7 @@ impl Screen for SunriseScreen {
             }
             SunriseRow::Pack(item) => self.shader.wheel_step(s, item, back),
             SunriseRow::Extra(row) => self.extras.wheel_step(s, row, back),
+            SunriseRow::GuiScale(row) => gui_scale_wheel(s, row, back),
             _ => None,
         }
     }
@@ -368,6 +398,83 @@ impl Screen for SunriseScreen {
 /// One group of rows, untitled.
 fn group(rows: Vec<Row<SunriseRow>>) -> Group<SunriseRow> {
     Group { name: "", rows }
+}
+
+/// The Independent GUI Scaling page: one group per interface, with its on/off switch, its own
+/// percent slider and its Reset to default button.
+fn gui_scaling_groups(s: &Settings) -> Vec<Group<SunriseRow>> {
+    let mut groups = Vec::with_capacity(GuiInterface::ALL.len());
+    for interface in GuiInterface::ALL {
+        let g = s.extras.gui_scale(interface);
+        let (lo, hi) = interface.range();
+        let name = lang::get(interface.caption_key());
+        let position = f64::from(g.percent.saturating_sub(lo)) / f64::from(hi - lo);
+        let enable = Row::new(
+            SunriseRow::GuiScale(GuiScaleRow::Enable(interface)),
+            lang::get("sunrise.gui_scaling.enable"),
+            Value::Switch(g.enabled),
+        )
+        .about(lang::tr("sunrise.gui_scaling.enable.about", &[&name]));
+        let scale = Row::new(
+            SunriseRow::GuiScale(GuiScaleRow::Scale(interface)),
+            lang::get("sunrise.gui_scaling.scale"),
+            Value::Slider {
+                position,
+                steps: Some(u32::from(hi - lo)),
+                text: format!("{}%", g.percent),
+            },
+        )
+        .about(lang::tr("sunrise.gui_scaling.scale.about", &[&name]))
+        .live(g.enabled);
+        let reset = Row::new(
+            SunriseRow::GuiScale(GuiScaleRow::Reset(interface)),
+            lang::get("sunrise.gui_scaling.reset"),
+            Value::Press,
+        )
+        .about(lang::tr("sunrise.gui_scaling.reset.about", &[&name]));
+        groups.push(Group {
+            name: interface.caption_key(),
+            rows: vec![enable, scale, reset],
+        });
+    }
+    groups
+}
+
+fn gui_scale_press(s: &mut Settings, row: GuiScaleRow) -> Vec<Output> {
+    match row {
+        GuiScaleRow::Enable(interface) => {
+            let on = !s.extras.gui_scale(interface).enabled;
+            s.extras.set_gui_scale_enabled(interface, on);
+            vec![Output::Event(crate::options_ui::Event::Changed)]
+        }
+        GuiScaleRow::Reset(interface) => {
+            s.extras.reset_gui_scale(interface);
+            vec![Output::Event(crate::options_ui::Event::Changed)]
+        }
+        GuiScaleRow::Scale(_) => Vec::new(),
+    }
+}
+
+fn gui_scale_wheel(s: &mut Settings, row: GuiScaleRow, back: bool) -> Option<Vec<Output>> {
+    match row {
+        GuiScaleRow::Enable(interface) => {
+            let on = !s.extras.gui_scale(interface).enabled;
+            s.extras.set_gui_scale_enabled(interface, on);
+            Some(vec![Output::Event(crate::options_ui::Event::Changed)])
+        }
+        GuiScaleRow::Scale(interface) => {
+            let (lo, hi) = interface.range();
+            let cur = s.extras.gui_scale(interface).percent;
+            let next = if back {
+                cur.saturating_sub(1).max(lo)
+            } else {
+                cur.saturating_add(1).min(hi)
+            };
+            s.extras.set_gui_scale_percent(interface, next);
+            Some(vec![Output::Event(crate::options_ui::Event::Changed)])
+        }
+        GuiScaleRow::Reset(_) => None,
+    }
 }
 
 #[cfg(test)]
