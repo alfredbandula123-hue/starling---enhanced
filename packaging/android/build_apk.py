@@ -13,7 +13,7 @@ sunrise-prepare makes from the player's own copy are made on the phone, or copie
     python3 packaging/android/build_apk.py --install       # and adb install it
     python3 packaging/android/build_apk.py --zip           # and a zip of it to send
     python3 packaging/android/build_apk.py --dev           # Starling Dev, beside the release
-    python3 packaging/android/build_apk.py --preview       # Enhanced A3 test build (io.github.juanluci.starling.preview)
+    python3 packaging/android/build_apk.py --preview       # Enhanced A3 test build (io.github.juanluci.starling.clone)
 
 Needs the Android SDK (ANDROID_HOME, else the default folder) with the build-tools, platform and
 NDK pinned below, the aarch64-linux-android Rust target, cargo-ndk and a JDK (javac, keytool,
@@ -39,11 +39,11 @@ APPLICATION_ID = "io.github.juanluci.starling"
 LABEL = "Enhanced A3"
 # --dev and --preview: an app of its own, installed beside the release (which a build signed with
 # another key cannot install over), with its own folder (StarlingActivity.sharedFolder: StarlingDev,
-# StarlingPreview; the folder names stay as they are so existing data keeps working) and its own
-# sign-in and game files. The package suffixes and shared folders are unchanged so builds install
-# over earlier ones; the visible name is Enhanced A3 and a test build shows no Preview branding.
+# StarlingClone) and its own sign-in and game files. The preview/test build uses the .clone package
+# and the visible name Enhanced A3 Clone, so it installs beside earlier .preview test builds;
+# builds of each package install over earlier ones. A test build shows no Preview branding.
 DEV_SUFFIX = ".dev"
-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", "")}
+VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".clone", " Clone")}
 VERSION_NAME = "0.9.3"
 VERSION_CODE = 18
 MIN_SDK = 26  # AAudio (cpal)
@@ -361,7 +361,7 @@ def compile_java(build_tools, android_jar, out):
 
 def variant_token(variant):
     """The token a test build wears in its versionName and APK name: the --preview key keeps its
-    .preview package (install compatibility) but shows 'test', never Preview branding."""
+    .clone package (install compatibility) but shows 'test', never Preview branding."""
     return "test" if variant == "preview" else variant
 
 
