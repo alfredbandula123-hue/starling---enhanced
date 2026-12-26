@@ -623,7 +623,7 @@ impl crate::game::ClientGame<'_> {
         ));
         let mut y = py + 24.0;
         for (line, tint) in &lines {
-            batch.text(atlas, &Text::literal(line.clone()), px + 8.0, y, *tint, true);
+            batch.text(atlas, line, px + 8.0, y, *tint, true);
             y += 13.0;
         }
         let (bx, by, bw) = a3_dashboard_back(w, h);
