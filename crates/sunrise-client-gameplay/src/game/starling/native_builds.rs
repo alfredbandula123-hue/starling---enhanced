@@ -33,7 +33,7 @@ use winit::event::{Touch, TouchPhase};
 
 /// Starling's build service (the Compile Worker, as packaging/android/build-server.txt names it),
 /// until the file that says where it is now (`releases::BUILD_SERVER_URL`) has been read once.
-const BUILD_SERVER: &str = "https://starling-compile.starling-client.workers.dev";
+const BUILD_SERVER: &str = "https://starling-compile.alfredbandula123.workers.dev";
 /// Beside the builds: the player's own build server (StarlingActivity.askBuildServer), and the last
 /// address the project published.
 const CUSTOM_SERVER: &str = "build-server";
@@ -677,8 +677,8 @@ fn loads_store_builds() -> bool {
 /// This game's own build, the commit its libraries come from, when the APK says it: a mod's
 /// library is for that build alone.
 fn own_build() -> Option<&'static str> {
-    option_env!("SUNRISE_ANDROID_BUILD_COMMIT")
-        .or(option_env!("SUNRISE_GAME_BUILD_ID"))
+    option_env!("SUNRISE_GAME_BUILD_ID")
+        .or(option_env!("SUNRISE_ANDROID_BUILD_COMMIT"))
         .filter(|commit| commit.len() == 40)
 }
 

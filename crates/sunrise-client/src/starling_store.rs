@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// The repository Starling's own service builds in, when its answer doesn't name one.
-pub const STORE_REPO: &str = "starling-client/mod-builds";
+pub const STORE_REPO: &str = "alfredbandula123-hue/mod-builds";
 /// The store's own release, and its list of builds.
 pub const STORE_TAG: &str = "store";
 pub const BUILDS: &str = "builds.json";
@@ -331,7 +331,9 @@ pub fn catalog_hidden() -> &'static BTreeSet<String> {
 pub fn own_index() -> Option<&'static Index> {
     static OWN: std::sync::OnceLock<Option<Index>> = std::sync::OnceLock::new();
     OWN.get_or_init(|| {
-        let build = option_env!("SUNRISE_ANDROID_BUILD_COMMIT").filter(|c| c.len() == 40)?;
+        let build = option_env!("SUNRISE_GAME_BUILD_ID")
+            .or(option_env!("SUNRISE_ANDROID_BUILD_COMMIT"))
+            .filter(|c| c.len() == 40)?;
         let text = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(20))

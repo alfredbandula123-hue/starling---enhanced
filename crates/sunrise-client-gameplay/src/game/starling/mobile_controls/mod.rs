@@ -273,6 +273,12 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn mobile_frame(&mut self, events: &dyn super::event_loop::EventLoopCtl) {
         self.mobile_init();
         self.client.mobile.ui.hub_visible = self.client.mobile.controls.settings.show_control_hub;
+        self.client.mobile.ui.hub_trigger_visible = self.title_input_active()
+            || matches!(self.client.screen, Screen::Paused | Screen::Options);
+        if !self.client.mobile.ui.hub_trigger_visible {
+            self.client.mobile.ui.floating_menu = false;
+            self.client.mobile.ui.floating_drag = None;
+        }
         self.client.mobile.ui.pause_in_background =
             self.client.settings.file.bool("pauseOnLostFocus");
         self.client.mobile.ui.utility_offset_y = if self.client.screen == Screen::Playing

@@ -26,6 +26,8 @@ pub struct TouchUi {
     /// GUI-space offset below the title screen account button; zero in game.
     pub utility_offset_y: f32,
     pub hub_visible: bool,
+    /// Whether the floating control hub trigger should be shown on the current screen.
+    pub hub_trigger_visible: bool,
     /// Options' pauseOnLostFocus, as the game has it: the Recommended tab's "Pause in the
     /// Background" row.
     pub pause_in_background: bool,
@@ -108,6 +110,7 @@ impl Default for TouchUi {
         Self {
             utility_offset_y: 0.,
             hub_visible: true,
+            hub_trigger_visible: true,
             pause_in_background: true,
             expanded: false,
             floating_menu: false,
@@ -1869,7 +1872,7 @@ impl TouchUi {
     ) -> Option<InGameMenuAction> {
         use crate::android_controls::ControlStyle;
         self.goy_mode = settings.control_style == ControlStyle::GoyControl;
-        if !settings.show_control_hub {
+        if !settings.show_control_hub || !self.hub_trigger_visible {
             self.floating_menu = false;
             self.floating_drag = None;
             return None;
@@ -2853,7 +2856,7 @@ impl TouchUi {
     ) {
         use crate::android_control_theme::{Face, Icon, Ui, color};
         use crate::android_controls::ControlStyle;
-        if !settings.show_control_hub {
+        if !settings.show_control_hub || !self.hub_trigger_visible {
             return;
         }
         let hud_scale = crate::android_controls::current_hud_opacity_scale();

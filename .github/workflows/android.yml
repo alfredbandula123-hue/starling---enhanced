@@ -38,7 +38,7 @@ on:
       fast_profile:
         description: Build with the fast profile, as releases and the mod store's bases (store-base.yml) do; a mod store library only links against a game built with the profile its base had
         type: boolean
-        default: false
+        default: true
       staged:
         description: Build the arm64 game from its staged copy (tools/prebuilt_game.py stage), with a replacement slot in each function, as mixin mods and the store's bases need
         type: boolean
@@ -46,7 +46,7 @@ on:
       game_build_id:
         description: The game build the APK names to native mods (a full commit; empty, this one). A fix outside the mod API keeps the store's libraries of that build
         type: string
-        default: ''
+        default: 'e8f7d1528fd3384287110e52b62f770e0bae0df6'
       online:
         description: The online-only Starling (the release under Sunrise; build_apk.py --online), APKs named starling[-preview]-online-...; off, Starling's own, which plays offline too
         type: boolean
