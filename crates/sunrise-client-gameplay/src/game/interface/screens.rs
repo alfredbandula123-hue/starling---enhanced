@@ -141,6 +141,8 @@ fn pause_buttons(
         (x0 + 4.0, y0 + 50.0, 204.0, "menu.returnToGame", 0, true),
         (x0 + 4.0, y0 + 74.0, 98.0, "gui.advancements", 4, true),
         (x0 + 110.0, y0 + 74.0, 98.0, "gui.stats", 3, true),
+        // Enhanced A3: the performance dashboard takes the middle row.
+        (x0 + 4.0, y0 + 98.0, 204.0, "a3.dashboard", 16, true),
     ];
     if additions {
         // addCustomDialogButtons: one full-width button, labelled with the
@@ -223,19 +225,27 @@ fn pause_icon_focus_ids(friends: bool) -> Vec<u8> {
 const ADDED_PAGES: u8 = 40;
 fn pause_icons(
     w: f32,
-    h: f32,
-    links: bool,
-    additions: bool,
-    rows: &[(&'static str, u8)],
+    _h: f32,
+    _links: bool,
+    _additions: bool,
+    _rows: &[(&'static str, u8)],
 ) -> [(f32, f32, &'static str); 4] {
-    let (x0, y0) = pause_grid(w, h, u8::from(links || additions) + rows.len() as u8);
-    let (x0, y) = (x0 + 60.0, y0 + 98.0);
+    // Enhanced A3: the small icon row left the middle of the menu for the
+    // top-right corner, so the middle row holds the performance dashboard.
+    let x0 = (w - 104.0 - 8.0).max(4.0).floor();
+    let y = 8.0;
     [
         (x0, y, "pause_menu/bug"),
-        (x0 + 24.0, y, "pause_menu/social_interactions"),
-        (x0 + 48.0, y, "friends/friends"),
-        (x0 + 72.0, y, "pause_menu/player_reporting"),
+        (x0 + 28.0, y, "pause_menu/social_interactions"),
+        (x0 + 56.0, y, "friends/friends"),
+        (x0 + 84.0, y, "pause_menu/player_reporting"),
     ]
+}
+
+/// The A3 Performance Dashboard's Back button: (x, y, width), 20 high.
+fn a3_dashboard_back(w: f32, h: f32) -> (f32, f32, f32) {
+    let bw = (w - 80.0).clamp(80.0, 140.0);
+    (((w - bw) * 0.5).floor(), (h - 30.0).floor(), bw)
 }
 /// DeathScreen.init: a hardcore player can only spectate.
 /// `DeathScreen.TitleConfirmScreen`: its title and the yes and no labels.
@@ -372,6 +382,21 @@ impl crate::game::ClientGame<'_> {
         }
     }
     pub(in crate::game::client_side) fn draw_pause_menu(&mut self, batch: &mut HudBatch) {
+        if self.client.a3_dashboard {
+            let (w, h) = (batch.width, batch.height);
+            let atlas = &self.client.gui.atlas;
+            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
+            self.draw_screen_phase(
+                batch,
+                sunrise_client::screen_draw::RenderPhase::Background,
+            );
+            self.draw_a3_dashboard(batch);
+            self.draw_screen_phase(
+                batch,
+                sunrise_client::screen_draw::RenderPhase::Foreground,
+            );
+            return;
+        }
         let friends = self.friends_shown();
         let atlas = &self.client.gui.atlas;
         let (w, h) = (batch.width, batch.height);
@@ -494,12 +519,138 @@ impl crate::game::ClientGame<'_> {
             ui::tooltip(batch, atlas, &lines, self.client.cursor);
         }
     }
+    /// The A3 Performance Dashboard: simple readings of speed, memory, chunks
+    /// and heat. It reads the numbers only while the panel is open.
+    pub(in crate::game) fn draw_a3_dashboard(&mut self, batch: &mut HudBatch) {
+        let view = self.stats_view();
+        let (w, h) = (batch.width, batch.height);
+        let atlas = &self.client.gui.atlas;
+        let green = rgba(126, 214, 154, 255);
+        let yellow = rgba(240, 200, 96, 255);
+        let red = rgba(240, 106, 90, 255);
+        let white = rgba(240, 242, 248, 255);
+        let grey = rgba(160, 168, 184, 255);
+        let accent = rgba(188, 171, 255, 255);
+        let pw = (w - 16.0).clamp(220.0, 400.0);
+        let px = ((w - pw) * 0.5).floor();
+        let (py, ph) = (4.0, (h - 8.0).max(120.0));
+        batch.fill(atlas, px, py, pw, ph, rgba(90, 100, 130, 220));
+        batch.fill(
+            atlas,
+            px + 1.0,
+            py + 1.0,
+            pw - 2.0,
+            ph - 2.0,
+            rgba(18, 20, 28, 240),
+        );
+        let title = Text::translate("a3.dashboard", &[]);
+        let tw = atlas.font.width_text(&title);
+        batch.text_styled(
+            atlas,
+            &title,
+            ((w - tw) * 0.5).floor(),
+            py + 6.0,
+            accent,
+            true,
+        );
+        let mut lines: Vec<(String, u32)> = Vec::new();
+        match view.frames {
+            Some(f) => {
+                let (word, tint) = if f.fps >= 50.0 {
+                    ("Smooth", green)
+                } else if f.fps >= 28.0 {
+                    ("OK", yellow)
+                } else {
+                    ("Slow", red)
+                };
+                lines.push((format!("Speed: {:.0} FPS ({word})", f.fps), tint));
+                lines.push((
+                    format!(
+                        "Frame time: {:.1} ms   Stutter: {:.0} FPS",
+                        f.frame_ms, f.low_1pct_fps
+                    ),
+                    white,
+                ));
+                lines.push((
+                    format!(
+                        "Game work: CPU {:.1} ms   GPU {:.1} ms",
+                        f.cpu_ms, f.gpu_ms
+                    ),
+                    white,
+                ));
+            }
+            None => lines.push(("Speed: waiting for the first frame".into(), grey)),
+        }
+        let mb = |b: Option<u64>| {
+            b.map_or_else(|| "-".into(), |b| (b / (1024 * 1024)).to_string())
+        };
+        lines.push((
+            format!(
+                "Memory: game {} MB   GPU {} MB",
+                mb(view.system.rss_bytes),
+                mb(view.gpu_allocated)
+            ),
+            white,
+        ));
+        lines.push((
+            format!(
+                "Chunks: {} loaded   {} drawing   {} waiting",
+                view.chunks, view.drawn_sections, view.streaming_queue
+            ),
+            white,
+        ));
+        let temp = |c: Option<f32>| c.map_or_else(|| "-".into(), |c| format!("{c:.0}°C"));
+        let (heat, heat_tint) = match view.system.thermal_status {
+            Some(0) => ("Cool", green),
+            Some(1 | 2) => ("Warm", yellow),
+            Some(_) => ("Hot", red),
+            None => ("-", grey),
+        };
+        lines.push((
+            format!(
+                "Heat: {heat} - CPU {}   Battery {}",
+                temp(view.system.cpu_celsius),
+                temp(view.system.battery_celsius)
+            ),
+            heat_tint,
+        ));
+        lines.push((
+            format!(
+                "Settings: view {} chunks   {} / {}",
+                view.render_distance, view.backend, view.gpu
+            ),
+            grey,
+        ));
+        let mut y = py + 24.0;
+        for (line, tint) in &lines {
+            batch.text(atlas, &Text::literal(line.clone()), px + 8.0, y, *tint, true);
+            y += 13.0;
+        }
+        let (bx, by, bw) = a3_dashboard_back(w, h);
+        let hover = ui::hovered(self.client.cursor, bx, by, bw, 20.0);
+        ui::button(
+            batch,
+            atlas,
+            bx,
+            by,
+            bw,
+            20.0,
+            &Text::translate("gui.back", &[]),
+            true,
+            hover,
+        );
+    }
     pub fn execute_pause_action(&mut self, hit: u8) -> Result<()> {
         match hit {
             0 => {
                 self.client.pause_focus = None;
+                self.client.a3_dashboard = false;
                 self.set_screen(Screen::Playing);
                 self.capture(true);
+            }
+            16 => {
+                self.client.pause_focus = None;
+                self.client.a3_dashboard = true;
             }
             1 => self.open_options(false),
             3 => self.open_stats(),
@@ -568,6 +719,15 @@ impl crate::game::ClientGame<'_> {
                 &fallback
             }
         };
+        if self.client.a3_dashboard {
+            let (bx, by, bw) = a3_dashboard_back(w, h);
+            if ui::hovered(self.client.cursor, bx, by, bw, 20.0) {
+                self.client.a3_dashboard = false;
+                self.client.pause_focus = None;
+                self.play_audio_button_click();
+            }
+            return Ok(true);
+        }
         let additions = self.pause_screen_additions();
         let pause_button_label = |key: &'static str, id: u8| -> Text {
             match (id, &additions) {
@@ -641,6 +801,9 @@ impl crate::game::ClientGame<'_> {
         self.with_screen_input_overrides(|game| game.pause_key_inner(key))
     }
     fn pause_key_inner(&mut self, key: KeyCode) -> Result<bool> {
+        if self.client.a3_dashboard {
+            return Ok(true);
+        }
         let (w, h) = {
             let size = self
                 .client
@@ -1299,10 +1462,9 @@ mod tests {
         assert_eq!(links.2, 204.0);
         assert_eq!(links.3, "menu.server_links");
         assert!(links.5);
-        // The icon row sits above it; Options and Disconnect move down 24.
+        // The icon row moved to the top-right corner; Options and Disconnect move down 24.
         let icons = pause_icons(427.0, 240.0, true, false, &[]);
-        let y0_icons = ((240.0f32 - 190.0) * 0.25).floor() + 98.0;
-        assert_eq!(icons[0].1, y0_icons);
+        assert_eq!(icons[0].1, 8.0);
         assert!(links.1 > icons[0].1);
         for b in &with {
             if b.4 == 1 || b.4 == 9 || b.4 == 2 {
@@ -1320,9 +1482,10 @@ mod tests {
         let links = pause_buttons(427.0, 240.0, true, true, false, &[]);
         assert!(with.iter().all(|b| b.4 != 11));
         let button = with.iter().find(|b| b.4 == 14).unwrap();
+        let link = links.iter().find(|b| b.4 == 11).unwrap();
         assert_eq!(
             (button.0, button.1, button.2, button.5),
-            (links[3].0, links[3].1, 204.0, true)
+            (link.0, link.1, 204.0, true)
         );
         for id in [1, 9, 2] {
             let add = with.iter().find(|b| b.4 == id).unwrap();

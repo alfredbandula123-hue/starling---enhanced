@@ -1839,6 +1839,8 @@ pub struct ClientState {
     pub screen_blur_requested: std::cell::Cell<bool>,
     /// PauseScreen.showPauseMenu (false after F3+Escape).
     pub pause_menu: bool,
+    /// The pause screen shows the A3 Performance Dashboard instead of its buttons.
+    pub a3_dashboard: bool,
     pub pause_focus: Option<u8>,
     pub(in crate::game::client_side) death_focus: Option<u8>,
     /// The screen ([`Game::key_screen`]) the menu focus belongs to. Another
@@ -2454,6 +2456,7 @@ impl ClientState {
             rendered_mobs: Default::default(),
             screen_blur_requested: Default::default(),
             pause_menu: true,
+            a3_dashboard: false,
             pause_focus: None,
             death_focus: None,
             focus_screen: 0,

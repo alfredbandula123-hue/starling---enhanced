@@ -106,6 +106,7 @@ impl crate::game::ClientGame<'_> {
                     self.client.pause_focus = None;
                     self.set_screen(Screen::Paused);
                     self.client.pause_menu = true;
+                    self.client.a3_dashboard = false;
                     self.capture(false);
                 }
                 Screen::Creative => {
@@ -116,6 +117,12 @@ impl crate::game::ClientGame<'_> {
                     self.capture(true);
                 }
                 Screen::Paused | Screen::Inventory => {
+                    // Enhanced A3: Escape leaves the performance dashboard first.
+                    if self.client.screen == Screen::Paused && self.client.a3_dashboard {
+                        self.client.a3_dashboard = false;
+                        self.client.pause_focus = None;
+                        return Ok(());
+                    }
                     // RecipeBookComponent.keyPressed: a narrow window's open
                     // book takes Escape to close itself, not the screen.
                     if self.client.screen == Screen::Inventory && self.recipe_book_escape() {

@@ -34,7 +34,7 @@ impl crate::game::ClientGame<'_> {
     pub(super) fn system_sample(&self) -> sunrise_client::system_stats::SystemSample {
         self.client.stats_overlay.system.latest()
     }
-    pub(super) fn stats_view(&mut self) -> StatsView {
+    pub(in crate::game) fn stats_view(&mut self) -> StatsView {
         let now = Instant::now();
         if let Some(r) = &self.client.renderer.0
             && self

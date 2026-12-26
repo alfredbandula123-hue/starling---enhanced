@@ -197,25 +197,41 @@ pub(super) fn after_driver_crash(api: GraphicsApi) -> GraphicsApi {
 pub fn apply_mobile_defaults(tier: crate::system_stats::Tier, s: &mut crate::settings::Settings) {
     use crate::system_stats::Tier;
     let high = tier == Tier::High;
+    let low = tier == Tier::Low;
     s.max_fps = 60;
+    // Enhanced A3: the Low tier covers 3 GB phones (Redmi A3, ARMv7): a shorter
+    // view and simulation distance keeps the game inside the memory they have.
     s.render_distance = match tier {
         Tier::High => 10,
         Tier::Mid => 8,
-        Tier::Low => 6,
+        Tier::Low => 4,
     };
-    s.simulation_distance = if high { 8 } else { 6 };
+    s.simulation_distance = match tier {
+        Tier::High => 8,
+        Tier::Mid => 6,
+        Tier::Low => 4,
+    };
     s.clouds = if high { "fast" } else { "false" }.into();
     s.particles = if high { 1 } else { 2 };
     s.entity_shadows = high;
     s.biome_blend = if high { 1 } else { 0 };
-    s.mipmap_levels = if high { 4 } else { 2 };
+    s.mipmap_levels = if high { 4 } else if low { 1 } else { 2 };
     s.entity_distance = match tier {
         Tier::High => 1.0,
         Tier::Mid => 0.75,
-        Tier::Low => 0.5,
+        Tier::Low => 0.4,
     };
     s.cutout_leaves = high;
-    s.weather_radius = if high { 5 } else { 3 };
+    s.weather_radius = match tier {
+        Tier::High => 5,
+        Tier::Mid => 3,
+        Tier::Low => 2,
+    };
+    // Enhanced A3: no full-screen blur pass on the 3 GB tier; it costs the GPU
+    // and a render target that the phone needs for the world.
+    if low {
+        s.menu_blur = 0;
+    }
     // Bedrock's touch default: the stick walks up a block without the jump button.
     s.auto_jump = true;
     s.graphics_preset = "custom".into();
@@ -237,6 +253,49 @@ pub fn apply_mobile_defaults(tier: crate::system_stats::Tier, s: &mut crate::set
     // took 18.7 to 15.5 ms of GPU on the Snapdragon 8 Gen 2, but its crowns showed the sky through
     // the outer leaves' gaps where the faces behind were gone, which players found ugly.
     g.leaf_culling = LeafCullingMode::Solid;
+}
+
+/// Enhanced A3: a phone with 3 GB or less (Redmi A3) that already had options
+/// from an older build gets the lighter Low-tier values once. It runs one time,
+/// tracked by a marker file, so settings picked later stay.
+pub fn apply_a3_low_ram_tweaks(s: &mut crate::settings::Settings) -> bool {
+    let Some(ram) = crate::system_stats::ram_bytes() else {
+        return false;
+    };
+    low_ram_tweaks(ram, s)
+}
+
+/// The one-time tweaks for a small-memory phone; true when something changed.
+pub(crate) fn low_ram_tweaks(ram: u64, s: &mut crate::settings::Settings) -> bool {
+    if ram > 3_500 * 1024 * 1024 {
+        return false;
+    }
+    let mut changed = false;
+    if s.render_distance > 4 {
+        s.render_distance = 4;
+        changed = true;
+    }
+    if s.simulation_distance > 4 {
+        s.simulation_distance = 4;
+        changed = true;
+    }
+    if s.mipmap_levels > 1 {
+        s.mipmap_levels = 1;
+        changed = true;
+    }
+    if s.weather_radius > 2 {
+        s.weather_radius = 2;
+        changed = true;
+    }
+    if s.entity_distance > 0.4 {
+        s.entity_distance = 0.4;
+        changed = true;
+    }
+    if s.menu_blur > 0 {
+        s.menu_blur = 0;
+        changed = true;
+    }
+    changed
 }
 
 /// A phone that started before every tier began at the window's own size: the 70% (Low tier) or

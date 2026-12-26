@@ -78,3 +78,34 @@ fn phones_start_lighter_by_tier() {
     assert_eq!(back.render_distance, 10);
     assert!(back.auto_jump);
 }
+
+#[test]
+fn low_ram_phones_get_lighter_settings_once() {
+    use crate::system_stats::Tier;
+    let mut low = crate::settings::Settings::default();
+    apply_mobile_defaults(Tier::Low, &mut low);
+    assert_eq!(low.render_distance, 4);
+    assert_eq!(low.simulation_distance, 4);
+    assert_eq!(low.mipmap_levels, 1);
+    assert_eq!(low.weather_radius, 2);
+    assert_eq!(low.menu_blur, 0);
+    let mut saved = crate::settings::Settings::default();
+    saved.render_distance = 8;
+    saved.simulation_distance = 8;
+    saved.menu_blur = 5;
+    let ram_3gb = 3 * 1024 * 1024 * 1024;
+    assert!(low_ram_tweaks(ram_3gb, &mut saved));
+    assert_eq!(
+        (
+            saved.render_distance,
+            saved.simulation_distance,
+            saved.menu_blur
+        ),
+        (4, 4, 0)
+    );
+    assert!(!low_ram_tweaks(ram_3gb, &mut saved));
+    let mut big = crate::settings::Settings::default();
+    big.render_distance = 12;
+    assert!(!low_ram_tweaks(8 * 1024 * 1024 * 1024, &mut big));
+    assert_eq!(big.render_distance, 12);
+}

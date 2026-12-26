@@ -155,8 +155,7 @@ impl Tier {
     }
     /// This device's, where /proc and sysfs tell (Linux and Android).
     pub fn here() -> Option<Self> {
-        let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
-        let ram = kib_field(&meminfo, "MemTotal:")? * 1024;
+        let ram = ram_bytes()?;
         let core = fastest_core(Path::new("/sys/devices/system/cpu"))?;
         let khz: u32 = fs::read_to_string(core.join("cpuinfo_max_freq"))
             .ok()?
@@ -165,6 +164,12 @@ impl Tier {
             .ok()?;
         Some(Self::of(ram, khz / 1000))
     }
+}
+
+/// The device's total memory from `MemTotal` (about 2.7 to 2.9 GiB on a 3 GB phone).
+pub fn ram_bytes() -> Option<u64> {
+    let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
+    kib_field(&meminfo, "MemTotal:").map(|k| k * 1024)
 }
 
 /// What this process holds and what the device has left, for the log at the steps of a start and

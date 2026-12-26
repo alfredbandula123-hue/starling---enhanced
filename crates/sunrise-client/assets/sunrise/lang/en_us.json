@@ -338,6 +338,8 @@
   "sunrise.extras.shader_pack_key.tooltip": "Turns the picked shader pack off and on. Click, then press a key; Escape unbinds it. The pick is remembered across restarts.",
   "sunrise.extras.ui_sound_reserve": "Keep channels for UI sounds",
   "sunrise.extras.ui_sound_reserve.tooltip": "Sounds in the world leave 16 of the 247 sound channels free, so a flood of them (a big explosion) can't silence menu clicks.",
+  "a3.dashboard": "A3 Performance Dashboard",
+  "a3.dashboard.tooltip": "Shows simple speed, memory, chunk and heat readings while you play.",
   "sunrise.extras.viewmodel_horizontal": "Horizontal position",
   "sunrise.extras.viewmodel_horizontal.tooltip": "Moves the first-person hand and held item left or right, in percent of the screen height.",
   "sunrise.extras.viewmodel_reset": "Reset viewmodel",

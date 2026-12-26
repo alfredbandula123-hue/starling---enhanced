@@ -661,6 +661,26 @@ pub(crate) fn run_with(
             }
         }
     }
+    // Enhanced A3: a 3 GB phone that already had options gets the lighter
+    // Low-tier values once (shorter view distance, no menu blur, fewer mipmaps).
+    #[cfg(target_os = "android")]
+    if let Some(private) = std::env::var_os("SUNRISE_PRIVATE") {
+        let marker = std::path::Path::new(&private).join("a3-low-ram-tweaks");
+        if !marker.exists() {
+            if sunrise_client_lib::graphics::apply_a3_low_ram_tweaks(&mut early_settings) {
+                early_settings.save(&options_txt);
+                log::info!(
+                    "Enhanced A3: low-RAM tweaks saved: render distance {}, simulation distance {}, menu blur {}",
+                    early_settings.render_distance,
+                    early_settings.simulation_distance,
+                    early_settings.menu_blur
+                );
+            }
+            if let Err(e) = std::fs::write(&marker, b"") {
+                log::warn!("Enhanced A3: {}: {e}", marker.display());
+            }
+        }
+    }
     options
         .mods
         .capture_code_switches(&early_settings.mods.disabled);
