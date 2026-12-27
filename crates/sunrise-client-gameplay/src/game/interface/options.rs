@@ -900,6 +900,9 @@ impl crate::game::ClientGame<'_> {
     pub fn apply_ui_settings(&mut self) {
         let scale = self.world_scale();
         sunrise_sim::parallel::set_setting(self.client.settings.sunrise.parallel_tick);
+        // The texture budget is read when resources load; keep the value current so a later
+        // resource reload applies the Performance Center choice without a restart.
+        sunrise_client::sprites::set_texture_budget(self.client.settings.sunrise.texture_budget_mib);
         if sunrise_client_render::mipmap::set_dither_cutouts(
             self.client.settings.sunrise.dither_cutout_mips,
         ) {

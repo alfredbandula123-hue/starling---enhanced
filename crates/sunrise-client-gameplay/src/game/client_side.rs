@@ -1785,7 +1785,7 @@ pub struct ClientState {
     pub native_mod_screen: Option<String>,
     /// The camera section (column, height) `pending_uploads` is sorted for, farthest first:
     /// while it stays, the list needs only its new meshes merged in, not a sort every frame.
-    pub(in crate::game::client_side) pending_uploads_order: Option<((i32, i32), i32)>,
+    pub(in crate::game::client_side) pending_uploads_order: Option<((i32, i32), i32, i8, i8)>,
     pub(in crate::game::client_side) upload_pace: upload_pace::UploadPace,
     /// This frame's view frustum, for culling entities and block entities.
     pub view_frustum: Option<sunrise_client::gfx::JoinedFrusta>,

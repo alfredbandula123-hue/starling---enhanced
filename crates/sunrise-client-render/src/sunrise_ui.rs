@@ -5,7 +5,7 @@
 //! stay in the screen they come from: this one hosts them, adds the rows that open other pages,
 //! and keeps Undo to what the graphics screen and the pack list put back.
 use crate::{
-    extras::{GuiInterface, Item as ExtraItem},
+    extras::{apply_perf_profile, ChunkPriority, GuiInterface, Item as ExtraItem, PerfProfile},
     extras_ui::{self, ExtraRow, ExtrasScreen},
     graphics_ui::{self, GraphicsScreen},
     lang,
@@ -28,6 +28,9 @@ const GAMEPLAY: &str = "sunrise.settings.tab.gameplay";
 const TOOLS: &str = "sunrise.settings.tab.tools";
 const TOOLS_ABOUT: &str = "sunrise.settings.tab.tools.about";
 const EXTRAS: &str = "sunrise.settings.tab.extras";
+/// Enhanced A3's Performance Center page.
+const PERFORMANCE: &str = "sunrise.settings.tab.performance";
+const PERFORMANCE_ABOUT: &str = "sunrise.settings.tab.performance.about";
 /// Enhanced A3's Independent GUI Scaling page.
 const INTERFACE: &str = "sunrise.settings.tab.interface";
 const INTERFACE_ABOUT: &str = "sunrise.settings.tab.interface.about";
@@ -46,13 +49,15 @@ pub enum Tab {
     Tools,
     /// The pages crates register for Sunrise Settings.
     Extras,
+    /// Enhanced A3's Performance Center.
+    Performance,
     /// Enhanced A3's Independent GUI Scaling.
     Interface,
 }
 
 /// The pages, in order. Starling: a phone's Display page (orientation, aspect ratio, the camera
 /// cutout and safe zones) after General, as the graphics screen lists it (`Page::ALL`).
-pub const TABS: [Tab; 11 + cfg!(target_os = "android") as usize] = {
+pub const TABS: [Tab; 12 + cfg!(target_os = "android") as usize] = {
     use graphics_ui::Page as G;
     [
         Tab::Graphics(G::General),
@@ -64,6 +69,7 @@ pub const TABS: [Tab; 11 + cfg!(target_os = "android") as usize] = {
         Tab::PackOptions,
         Tab::Graphics(G::Advanced),
         Tab::Graphics(G::Hdr),
+        Tab::Performance,
         Tab::Interface,
         Tab::Gameplay,
         Tab::Tools,
@@ -77,6 +83,28 @@ pub(crate) enum GuiScaleRow {
     Enable(GuiInterface),
     Scale(GuiInterface),
     Reset(GuiInterface),
+}
+
+/// One row of Enhanced A3's Performance Center.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PerfRow {
+    Profile,
+    Dashboard,
+    FpsLimit,
+    RenderDistance,
+    SimulationDistance,
+    ChunkPriority,
+    EntityDistance,
+    Particles,
+    Clouds,
+    AmbientEffects,
+    AnimatedTextures,
+    ViewBobbing,
+    Workers,
+    ResolutionScale,
+    DynamicResolution,
+    TextureBudget,
+    BlockEntityCaches,
 }
 
 /// A row, by the screen it comes from.
@@ -95,6 +123,8 @@ pub(crate) enum SunriseRow {
     NoPackOptions,
     /// Opens another options page.
     Open(Page),
+    /// Enhanced A3's Performance Center.
+    Perf(PerfRow),
     /// Enhanced A3's Independent GUI Scaling.
     GuiScale(GuiScaleRow),
 }
@@ -283,6 +313,12 @@ impl Screen for SunriseScreen {
                     let groups = groups.map(|g| g.map_id(SunriseRow::Extra)).collect();
                     sheet(tab, lang::get(GAMEPLAY), extras.about, groups)
                 }
+                Tab::Performance => sheet(
+                    tab,
+                    lang::get(PERFORMANCE),
+                    lang::get(PERFORMANCE_ABOUT),
+                    perf_groups(s),
+                ),
                 Tab::Interface => sheet(
                     tab,
                     lang::get(INTERFACE),
@@ -332,6 +368,7 @@ impl Screen for SunriseScreen {
                 }
             }
             SunriseRow::Open(page) => vec![Output::Push(page)],
+            SunriseRow::Perf(row) => perf_press(s, row, back),
             SunriseRow::GuiScale(row) => gui_scale_press(s, row),
         }
     }
@@ -343,6 +380,7 @@ impl Screen for SunriseScreen {
                 self.graphics.slide(s, item, position);
             }
             SunriseRow::Extra(row) => self.extras.slide(s, row, position),
+            SunriseRow::Perf(row) => perf_slide(s, row, position),
             SunriseRow::GuiScale(GuiScaleRow::Scale(interface)) => {
                 let (lo, hi) = interface.range();
                 let span = f64::from(hi - lo);
@@ -361,6 +399,7 @@ impl Screen for SunriseScreen {
             }
             SunriseRow::Pack(item) => self.shader.wheel_step(s, item, back),
             SunriseRow::Extra(row) => self.extras.wheel_step(s, row, back),
+            SunriseRow::Perf(row) => perf_wheel(s, row, back),
             SunriseRow::GuiScale(row) => gui_scale_wheel(s, row, back),
             _ => None,
         }
@@ -475,6 +514,444 @@ fn gui_scale_wheel(s: &mut Settings, row: GuiScaleRow, back: bool) -> Option<Vec
         }
         GuiScaleRow::Reset(_) => None,
     }
+}
+
+/// The frame caps the Performance Center offers. 260 is vanilla's "unlimited".
+const PERF_FPS_LIMITS: [u32; 8] = [30, 40, 45, 50, 60, 90, 120, 260];
+/// The block texture budgets, in MiB; zero is the automatic default (256 MiB).
+const PERF_TEXTURE_BUDGETS: [u32; 5] = [0, 128, 256, 512, 1024];
+const PERF_PARTICLE_KEYS: [&str; 3] = [
+    "sunrise.performance.particles.all",
+    "sunrise.performance.particles.decreased",
+    "sunrise.performance.particles.minimal",
+];
+const PERF_CLOUD_VALUES: [&str; 3] = ["false", "fast", "true"];
+const PERF_CLOUD_KEYS: [&str; 3] = [
+    "sunrise.performance.clouds.off",
+    "sunrise.performance.clouds.fast",
+    "sunrise.performance.clouds.fancy",
+];
+
+fn perf_max_workers() -> u32 {
+    std::thread::available_parallelism().map_or(8, |n| n.get() as u32)
+}
+
+fn perf_next<T: Copy + PartialEq>(all: &[T], now: T, back: bool) -> T {
+    let i = all.iter().position(|x| *x == now).unwrap_or(0);
+    let n = all.len();
+    all[if back { (i + n - 1) % n } else { (i + 1) % n }]
+}
+
+fn perf_mark_custom(s: &mut Settings) {
+    if s.extras.perf_profile() != PerfProfile::Custom {
+        s.extras.set_perf_profile(PerfProfile::Custom);
+    }
+}
+
+fn perf_choice(
+    id: PerfRow,
+    name: &str,
+    about: &str,
+    value: String,
+) -> Row<SunriseRow> {
+    Row::new(SunriseRow::Perf(id), lang::get(name), Value::Choice(value)).about(lang::get(about))
+}
+
+fn perf_switch(id: PerfRow, name: &str, about: &str, on: bool) -> Row<SunriseRow> {
+    Row::new(SunriseRow::Perf(id), lang::get(name), Value::Switch(on)).about(lang::get(about))
+}
+
+fn perf_slider(
+    id: PerfRow,
+    name: &str,
+    about: &str,
+    position: f64,
+    steps: u32,
+    text: String,
+) -> Row<SunriseRow> {
+    Row::new(
+        SunriseRow::Perf(id),
+        lang::get(name),
+        Value::Slider {
+            position: position.clamp(0.0, 1.0),
+            steps: Some(steps),
+            text,
+        },
+    )
+    .about(lang::get(about))
+}
+
+fn perf_fps_text(fps: u32) -> String {
+    if fps >= 260 {
+        lang::get("sunrise.performance.fps.unlimited")
+    } else {
+        lang::tr("sunrise.performance.fps.value", &[&fps])
+    }
+}
+
+fn perf_texture_budget_text(mib: u32) -> String {
+    if mib == 0 {
+        lang::get("sunrise.performance.texture_budget.auto")
+    } else {
+        lang::tr("sunrise.performance.mib", &[&mib])
+    }
+}
+
+/// Enhanced A3's Performance Center: profiles, frame pacing, chunk and distance controls,
+/// visual load and memory. Every row changes an existing, live setting.
+fn perf_groups(s: &Settings) -> Vec<Group<SunriseRow>> {
+    let g = &s.sunrise;
+    let profile = s.extras.perf_profile();
+    let profiles = vec![
+        perf_choice(
+            PerfRow::Profile,
+            "sunrise.performance.profile",
+            "sunrise.performance.profile.about",
+            lang::get(profile.label_key()),
+        ),
+        perf_switch(
+            PerfRow::Dashboard,
+            "sunrise.performance.dashboard",
+            "sunrise.performance.dashboard.about",
+            s.extras.perf_dashboard(),
+        ),
+    ];
+    let pacing = vec![
+        perf_choice(
+            PerfRow::FpsLimit,
+            "sunrise.performance.fps_limit",
+            "sunrise.performance.fps_limit.about",
+            perf_fps_text(s.max_fps),
+        ),
+        perf_switch(
+            PerfRow::DynamicResolution,
+            "sunrise.performance.dynamic_resolution",
+            "sunrise.performance.dynamic_resolution.about",
+            g.dynamic_resolution,
+        ),
+        perf_slider(
+            PerfRow::ResolutionScale,
+            "sunrise.performance.resolution_scale",
+            "sunrise.performance.resolution_scale.about",
+            f64::from(g.resolution_scale.clamp(50, 200) - 50) / 150.0,
+            150,
+            format!("{}%", g.resolution_scale),
+        ),
+    ];
+    let chunks = vec![
+        perf_slider(
+            PerfRow::RenderDistance,
+            "sunrise.performance.render_distance",
+            "sunrise.performance.render_distance.about",
+            f64::from(s.render_distance.clamp(2, 32) - 2) / 30.0,
+            30,
+            lang::tr("sunrise.performance.chunks", &[&s.render_distance]),
+        ),
+        perf_slider(
+            PerfRow::SimulationDistance,
+            "sunrise.performance.simulation_distance",
+            "sunrise.performance.simulation_distance.about",
+            f64::from(s.simulation_distance.clamp(4, 32) - 4) / 28.0,
+            28,
+            lang::tr("sunrise.performance.chunks", &[&s.simulation_distance]),
+        ),
+        perf_choice(
+            PerfRow::ChunkPriority,
+            "sunrise.performance.chunk_priority",
+            "sunrise.performance.chunk_priority.about",
+            lang::get(s.extras.chunk_priority().label_key()),
+        ),
+        perf_slider(
+            PerfRow::EntityDistance,
+            "sunrise.performance.entity_distance",
+            "sunrise.performance.entity_distance.about",
+            (s.entity_distance.clamp(0.5, 5.0) - 0.5) / 4.5,
+            18,
+            format!("{}%", (s.entity_distance * 100.0).round() as i32),
+        ),
+        perf_slider(
+            PerfRow::Workers,
+            "sunrise.performance.workers",
+            "sunrise.performance.workers.about",
+            f64::from(g.workers) / f64::from(perf_max_workers()),
+            perf_max_workers(),
+            if g.workers == 0 {
+                lang::tr("Auto (%s)", &[&g.worker_threads()])
+            } else {
+                g.workers.to_string()
+            },
+        ),
+    ];
+    let visuals = vec![
+        perf_choice(
+            PerfRow::Particles,
+            "sunrise.performance.particles",
+            "sunrise.performance.particles.about",
+            lang::get(PERF_PARTICLE_KEYS[usize::from(s.particles.min(2))]),
+        ),
+        perf_choice(
+            PerfRow::Clouds,
+            "sunrise.performance.clouds",
+            "sunrise.performance.clouds.about",
+            lang::get(PERF_CLOUD_KEYS[PERF_CLOUD_VALUES
+                .iter()
+                .position(|v| *v == s.clouds)
+                .unwrap_or(2)]),
+        ),
+        perf_switch(
+            PerfRow::AmbientEffects,
+            "sunrise.performance.ambient",
+            "sunrise.performance.ambient.about",
+            g.sky || g.fog || g.weather,
+        ),
+        perf_switch(
+            PerfRow::AnimatedTextures,
+            "sunrise.performance.animated_textures",
+            "sunrise.performance.animated_textures.about",
+            g.animated_textures,
+        ),
+        perf_switch(
+            PerfRow::ViewBobbing,
+            "sunrise.performance.view_bobbing",
+            "sunrise.performance.view_bobbing.about",
+            s.view_bobbing,
+        ),
+    ];
+    let caches = g.cache_shulker_boxes
+        && g.cache_signs
+        && g.cache_decorated_pots
+        && g.cache_bells
+        && g.cache_chests
+        && g.cache_banners
+        && g.cache_copper_golem_statues;
+    let memory = vec![
+        perf_choice(
+            PerfRow::TextureBudget,
+            "sunrise.performance.texture_budget",
+            "sunrise.performance.texture_budget.about",
+            perf_texture_budget_text(g.texture_budget_mib),
+        ),
+        perf_switch(
+            PerfRow::BlockEntityCaches,
+            "sunrise.performance.block_entity_caches",
+            "sunrise.performance.block_entity_caches.about",
+            caches,
+        ),
+    ];
+    vec![
+        Group {
+            name: "sunrise.performance.group.profiles",
+            rows: profiles,
+        },
+        Group {
+            name: "sunrise.performance.group.pacing",
+            rows: pacing,
+        },
+        Group {
+            name: "sunrise.performance.group.chunks",
+            rows: chunks,
+        },
+        Group {
+            name: "sunrise.performance.group.visuals",
+            rows: visuals,
+        },
+        Group {
+            name: "sunrise.performance.group.memory",
+            rows: memory,
+        },
+    ]
+}
+
+/// Steps one non-slider Performance Center row. Returns whether the setting changed.
+fn perf_step(s: &mut Settings, row: PerfRow, back: bool) -> bool {
+    match row {
+        PerfRow::Profile => {
+            let next = perf_next(&PerfProfile::ALL, s.extras.perf_profile(), back);
+            apply_perf_profile(next, s);
+            true
+        }
+        PerfRow::Dashboard => {
+            let on = !s.extras.perf_dashboard();
+            s.extras.set_perf_dashboard(on);
+            true
+        }
+        PerfRow::FpsLimit => {
+            let next = if let Some(i) = PERF_FPS_LIMITS.iter().position(|&v| v == s.max_fps) {
+                PERF_FPS_LIMITS[if back {
+                    (i + PERF_FPS_LIMITS.len() - 1) % PERF_FPS_LIMITS.len()
+                } else {
+                    (i + 1) % PERF_FPS_LIMITS.len()
+                }]
+            } else if back {
+                PERF_FPS_LIMITS
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&v| v < s.max_fps)
+                    .unwrap_or(PERF_FPS_LIMITS[PERF_FPS_LIMITS.len() - 1])
+            } else {
+                PERF_FPS_LIMITS
+                    .iter()
+                    .copied()
+                    .find(|&v| v > s.max_fps)
+                    .unwrap_or(PERF_FPS_LIMITS[0])
+            };
+            s.max_fps = next;
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::ChunkPriority => {
+            let next = perf_next(&ChunkPriority::ALL, s.extras.chunk_priority(), back);
+            s.extras.set_chunk_priority(next);
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::Particles => {
+            let n = s.particles.min(2) as i16;
+            s.particles = if back { (n + 2) % 3 } else { (n + 1) % 3 } as u8;
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::Clouds => {
+            let i = PERF_CLOUD_VALUES
+                .iter()
+                .position(|v| *v == s.clouds)
+                .unwrap_or(2);
+            let n = PERF_CLOUD_VALUES.len();
+            s.clouds = PERF_CLOUD_VALUES[if back { (i + n - 1) % n } else { (i + 1) % n }].into();
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::AmbientEffects => {
+            let on = !(s.sunrise.sky || s.sunrise.fog || s.sunrise.weather);
+            s.sunrise.sky = on;
+            s.sunrise.fog = on;
+            s.sunrise.weather = on;
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::AnimatedTextures => {
+            s.sunrise.animated_textures = !s.sunrise.animated_textures;
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::ViewBobbing => {
+            s.view_bobbing = !s.view_bobbing;
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::DynamicResolution => {
+            s.sunrise.dynamic_resolution = !s.sunrise.dynamic_resolution;
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::TextureBudget => {
+            let i = PERF_TEXTURE_BUDGETS
+                .iter()
+                .position(|&v| v == s.sunrise.texture_budget_mib)
+                .unwrap_or(0);
+            let n = PERF_TEXTURE_BUDGETS.len();
+            s.sunrise.texture_budget_mib =
+                PERF_TEXTURE_BUDGETS[if back { (i + n - 1) % n } else { (i + 1) % n }];
+            perf_mark_custom(s);
+            true
+        }
+        PerfRow::BlockEntityCaches => {
+            let g = &mut s.sunrise;
+            let on = !(g.cache_shulker_boxes
+                && g.cache_signs
+                && g.cache_decorated_pots
+                && g.cache_bells
+                && g.cache_chests
+                && g.cache_banners
+                && g.cache_copper_golem_statues);
+            g.cache_shulker_boxes = on;
+            g.cache_signs = on;
+            g.cache_decorated_pots = on;
+            g.cache_bells = on;
+            g.cache_chests = on;
+            g.cache_banners = on;
+            g.cache_copper_golem_statues = on;
+            perf_mark_custom(s);
+            true
+        }
+        // Sliders are driven by `perf_slide`; a press on one keeps its value.
+        PerfRow::RenderDistance
+        | PerfRow::SimulationDistance
+        | PerfRow::EntityDistance
+        | PerfRow::Workers
+        | PerfRow::ResolutionScale => false,
+    }
+}
+
+fn perf_press(s: &mut Settings, row: PerfRow, back: bool) -> Vec<Output> {
+    if perf_step(s, row, back) {
+        vec![Output::Event(crate::options_ui::Event::Changed)]
+    } else {
+        Vec::new()
+    }
+}
+
+fn perf_slide(s: &mut Settings, row: PerfRow, position: f64) {
+    let pos = position.clamp(0.0, 1.0);
+    match row {
+        PerfRow::RenderDistance => {
+            let next = (2.0 + pos * 30.0).round() as i32;
+            if next != s.render_distance {
+                s.render_distance = next;
+                perf_mark_custom(s);
+            }
+        }
+        PerfRow::SimulationDistance => {
+            let next = (4.0 + pos * 28.0).round() as i32;
+            if next != s.simulation_distance {
+                s.simulation_distance = next;
+                perf_mark_custom(s);
+            }
+        }
+        PerfRow::EntityDistance => {
+            let next = (((0.5 + pos * 4.5) * 4.0).round() / 4.0).clamp(0.5, 5.0);
+            if (next - s.entity_distance).abs() > f64::EPSILON {
+                s.entity_distance = next;
+                perf_mark_custom(s);
+            }
+        }
+        PerfRow::Workers => {
+            let max = perf_max_workers();
+            let next = (pos * f64::from(max)).round().clamp(0.0, f64::from(max)) as u32;
+            let next = if next == 0 { 0 } else { next.max(1) };
+            if next != s.sunrise.workers {
+                s.sunrise.workers = next;
+                perf_mark_custom(s);
+            }
+        }
+        PerfRow::ResolutionScale => {
+            let next = (50.0 + pos * 150.0).round() as u32;
+            if next != s.sunrise.resolution_scale {
+                s.sunrise.resolution_scale = next;
+                perf_mark_custom(s);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn perf_wheel(s: &mut Settings, row: PerfRow, back: bool) -> Option<Vec<Output>> {
+    if matches!(
+        row,
+        PerfRow::RenderDistance
+            | PerfRow::SimulationDistance
+            | PerfRow::EntityDistance
+            | PerfRow::Workers
+            | PerfRow::ResolutionScale
+    ) {
+        return None;
+    }
+    perf_step(s, row, back);
+    Some(vec![
+        Output::Event(crate::options_ui::Event::ButtonClick),
+        Output::Event(crate::options_ui::Event::Changed),
+    ])
 }
 
 #[cfg(test)]

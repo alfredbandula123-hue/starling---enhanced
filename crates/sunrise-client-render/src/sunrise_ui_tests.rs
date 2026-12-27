@@ -49,6 +49,7 @@ fn the_pages_are_graphics_then_pack_options_gameplay_and_tools() {
         Tab::PackOptions,
         Tab::Graphics(G::Advanced),
         Tab::Graphics(G::Hdr),
+        Tab::Performance,
         Tab::Interface,
         Tab::Gameplay,
         Tab::Tools,
@@ -564,4 +565,79 @@ fn shader_options_is_greyed_while_the_pick_has_no_settings() {
         Default::default(),
     ));
     assert!(row(&s).live);
+}
+
+/// The Performance Center page: every control is present and changes a real setting; a
+/// control after a profile switches the profile to Custom.
+#[test]
+fn performance_center_has_real_controls_and_profiles() {
+    use crate::extras::ChunkPriority;
+    let mut s = Settings::default();
+    let sheet = sheet_of(&s, Tab::Performance);
+    assert_eq!(sheet.groups.len(), 5);
+    let rows: Vec<SunriseRow> = sheet
+        .groups
+        .iter()
+        .flat_map(|g| g.rows.iter().map(|r| r.id))
+        .collect();
+    for row in [
+        PerfRow::Profile,
+        PerfRow::Dashboard,
+        PerfRow::FpsLimit,
+        PerfRow::RenderDistance,
+        PerfRow::SimulationDistance,
+        PerfRow::ChunkPriority,
+        PerfRow::EntityDistance,
+        PerfRow::Particles,
+        PerfRow::Clouds,
+        PerfRow::AmbientEffects,
+        PerfRow::AnimatedTextures,
+        PerfRow::ViewBobbing,
+        PerfRow::Workers,
+        PerfRow::ResolutionScale,
+        PerfRow::DynamicResolution,
+        PerfRow::TextureBudget,
+        PerfRow::BlockEntityCaches,
+    ] {
+        assert!(rows.contains(&SunriseRow::Perf(row)), "{row:?}");
+    }
+    let mut screen = SunriseScreen::default();
+    let changed = screen.press(&mut s, SunriseRow::Perf(PerfRow::Profile), false);
+    assert_eq!(changed, vec![Output::Event(Event::Changed)]);
+    assert_eq!(s.extras.perf_profile(), PerfProfile::BatterySaver);
+    assert_eq!(s.max_fps, 30);
+    assert!(s.sunrise.battery);
+    // Changing a control after a profile makes it Custom and changes the real setting.
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::FpsLimit), false);
+    assert_eq!(s.max_fps, 40);
+    assert_eq!(s.extras.perf_profile(), PerfProfile::Custom);
+    screen.slide(&mut s, SunriseRow::Perf(PerfRow::RenderDistance), 0.0);
+    assert_eq!(s.render_distance, 2);
+    assert_eq!(s.extras.perf_profile(), PerfProfile::Custom);
+    // The dashboard is not a performance setting and keeps the profile.
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::Profile), false);
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::Dashboard), false);
+    assert!(s.extras.perf_dashboard());
+    assert_eq!(s.extras.perf_profile(), PerfProfile::BatterySaver);
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::ChunkPriority), false);
+    assert_eq!(s.extras.chunk_priority(), ChunkPriority::Nearby);
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::BlockEntityCaches), false);
+    assert!(!(s.sunrise.cache_chests
+        && s.sunrise.cache_signs
+        && s.sunrise.cache_shulker_boxes));
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::TextureBudget), false);
+    assert_eq!(s.sunrise.texture_budget_mib, 128);
+    screen.slide(&mut s, SunriseRow::Perf(PerfRow::Workers), 1.0);
+    assert_eq!(s.sunrise.workers, perf_max_workers());
+    screen.slide(&mut s, SunriseRow::Perf(PerfRow::EntityDistance), 0.0);
+    assert_eq!(s.entity_distance, 0.5);
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::AmbientEffects), false);
+    assert!(!s.sunrise.sky && !s.sunrise.fog && !s.sunrise.weather);
+    // A profile sets these controls once; custom leaves them alone.
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::Profile), false);
+    assert_eq!(s.extras.perf_profile(), PerfProfile::BatterySaver);
+    let (fps, distance, sky) = (s.max_fps, s.render_distance, s.sunrise.sky);
+    screen.press(&mut s, SunriseRow::Perf(PerfRow::Profile), true);
+    assert_eq!(s.extras.perf_profile(), PerfProfile::Custom);
+    assert_eq!((s.max_fps, s.render_distance, s.sunrise.sky), (fps, distance, sky));
 }

@@ -92,6 +92,9 @@ impl crate::game::ClientGame<'_> {
                 .0
                 .as_ref()
                 .map_or_else(String::new, |r| r.info.name.clone()),
+            profile: sunrise_game_data::lang::get(
+                self.client.settings.extras.perf_profile().label_key(),
+            ),
         }
     }
 
@@ -103,9 +106,15 @@ impl crate::game::ClientGame<'_> {
             .record(frame_ms, cpu_ms, gpu_ms);
     }
 
+    /// Whether the live Performance Dashboard shows: the Stats overlay's three-finger tap or
+    /// the Performance Center's dashboard setting.
+    fn performance_dashboard_shown(&self) -> bool {
+        self.client.stats_overlay.shown || self.client.settings.extras.perf_dashboard()
+    }
+
     /// The Stats overlay's panel, when it shows.
     pub(super) fn draw_stats_overlay(&mut self, batch: &mut HudBatch) {
-        if !self.client.stats_overlay.shown {
+        if !self.performance_dashboard_shown() {
             return;
         }
         let view = self.stats_view();
@@ -116,7 +125,10 @@ impl crate::game::ClientGame<'_> {
 
     /// The three-finger tap: the Stats overlay on, or the overlay off.
     pub(super) fn toggle_stats_overlay(&mut self) {
-        self.client.stats_overlay.shown = !self.client.stats_overlay.shown;
+        let on = !self.performance_dashboard_shown();
+        self.client.stats_overlay.shown = on;
+        self.client.settings.extras.set_perf_dashboard(on);
+        self.client.settings.save(&sunrise_gameplay_common::game::options_path());
     }
 
     pub(super) fn perf_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
@@ -135,6 +147,8 @@ impl crate::game::ClientGame<'_> {
                     }
                 };
                 self.client.stats_overlay.shown = shown;
+                self.client.settings.extras.set_perf_dashboard(shown);
+                self.client.settings.save(&sunrise_gameplay_common::game::options_path());
                 Ok(Some(json!({ "ok": true, "overlay": words[1] })))
             }
             _ => Ok(None),

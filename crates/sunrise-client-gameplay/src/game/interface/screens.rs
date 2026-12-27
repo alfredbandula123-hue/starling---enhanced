@@ -9,7 +9,7 @@ use sunrise_client::{
 };
 use sunrise_core::nbt::Tag;
 use sunrise_game_data::{
-    Result,
+    Result, lang,
     text::{self, ClickEvent, Text},
 };
 use winit::keyboard::KeyCode;
@@ -563,11 +563,17 @@ impl crate::game::ClientGame<'_> {
                 } else {
                     ("Slow", red)
                 };
-                lines.push((format!("Speed: {:.0} FPS ({word})", f.fps), tint));
                 lines.push((
                     format!(
-                        "Frame time: {:.1} ms   Stutter: {:.0} FPS",
-                        f.frame_ms, f.low_1pct_fps
+                        "Speed: now {:.0} FPS   Avg {:.0} FPS ({word})",
+                        f.current_fps, f.fps
+                    ),
+                    tint,
+                ));
+                lines.push((
+                    format!(
+                        "Frame time: {:.1} ms   Stable {:.0}%   Stutter {:.0} FPS",
+                        f.frame_ms, f.stability, f.low_1pct_fps
                     ),
                     white,
                 ));
@@ -581,6 +587,12 @@ impl crate::game::ClientGame<'_> {
             }
             None => lines.push(("Speed: waiting for the first frame".into(), grey)),
         }
+        let profile = if view.profile.is_empty() {
+            "Custom"
+        } else {
+            view.profile.as_str()
+        };
+        lines.push((format!("Profile: {profile}"), accent));
         let mb = |b: Option<u64>| {
             b.map_or_else(|| "-".into(), |b| (b / (1024 * 1024)).to_string())
         };
@@ -594,8 +606,11 @@ impl crate::game::ClientGame<'_> {
         ));
         lines.push((
             format!(
-                "Chunks: {} loaded   {} drawing   {} waiting",
-                view.chunks, view.drawn_sections, view.streaming_queue
+                "Chunks: {} loaded   {} drawing   {} waiting   {} uploads",
+                view.chunks,
+                view.drawn_sections,
+                view.streaming_queue,
+                view.pending_uploads
             ),
             white,
         ));
@@ -616,8 +631,10 @@ impl crate::game::ClientGame<'_> {
         ));
         lines.push((
             format!(
-                "Settings: view {} chunks   {} / {}",
-                view.render_distance, view.backend, view.gpu
+                "Renderer: {}   {} / {}",
+                lang::tr("sunrise.performance.chunks", &[&view.render_distance]),
+                view.backend,
+                view.gpu
             ),
             grey,
         ));

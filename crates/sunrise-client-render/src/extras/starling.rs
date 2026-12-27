@@ -77,7 +77,7 @@ impl Extras {
         self.set_starling_flag(BEDROCK_INVENTORY, on);
     }
     /// The value of one of Starling's switches, when its last line says `true` or `false`.
-    fn starling_flag(&self, key: &str) -> Option<bool> {
+    pub(super) fn starling_flag(&self, key: &str) -> Option<bool> {
         match self.starling_value(key)? {
             "true" => Some(true),
             "false" => Some(false),
@@ -85,16 +85,16 @@ impl Extras {
         }
     }
     /// Writes one of Starling's switches: one line for it, where its first line was.
-    fn set_starling_flag(&mut self, key: &str, on: bool) {
+    pub(super) fn set_starling_flag(&mut self, key: &str, on: bool) {
         self.set_starling_value(key, if on { "true" } else { "false" });
     }
     /// The text after the colon of one of Starling's lines, when it has one.
-    fn starling_value(&self, key: &str) -> Option<&str> {
+    pub(super) fn starling_value(&self, key: &str) -> Option<&str> {
         let (_, raw) = self.unknown.iter().rev().find(|(k, _)| k == key)?;
         raw.split_once(':').map(|(_, v)| v.trim())
     }
     /// Writes one of Starling's lines: one line for it, where its first line was.
-    fn set_starling_value(&mut self, key: &str, value: &str) {
+    pub(super) fn set_starling_value(&mut self, key: &str, value: &str) {
         let line = format!("{key}:{value}\n");
         match self.unknown.iter().position(|(k, _)| k == key) {
             Some(at) => {
@@ -172,7 +172,7 @@ impl Extras {
         self.set_viewmodel_scale(d.scale);
     }
     /// Removes one of Starling's lines, wherever it is.
-    fn remove_starling_value(&mut self, key: &str) {
+    pub(super) fn remove_starling_value(&mut self, key: &str) {
         self.unknown.retain(|(k, _)| k != key);
     }
 }
@@ -429,12 +429,13 @@ mod tests {
         for _ in 0..11 {
             e.step_viewmodel_horizontal(false);
         }
-        assert_eq!(e.viewmodel().horizontal, 5, "wraps back to -50");
+        // 0 -> 5 -> ... -> 50 is ten clicks; the eleventh wraps to the low end.
+        assert_eq!(e.viewmodel().horizontal, -50, "wraps back to -50");
         e.step_viewmodel_scale(false);
         assert_eq!(e.viewmodel().scale, 105);
         e.save(&dir);
         assert_eq!(Extras::load(&dir).viewmodel().scale, 105);
-        assert_eq!(Extras::load(&dir).viewmodel().horizontal, 5);
+        assert_eq!(Extras::load(&dir).viewmodel().horizontal, -50);
         e.reset_viewmodel();
         assert_eq!(e.viewmodel(), Viewmodel::default());
         e.save(&dir);

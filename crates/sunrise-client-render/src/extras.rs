@@ -7,6 +7,9 @@
 use std::path::Path;
 #[path = "extras/starling.rs"]
 mod starling;
+#[path = "extras/performance.rs"]
+mod performance;
+pub use performance::{apply_perf_profile, ChunkPriority, PerfProfile};
 pub use starling::{GuiInterface, GuiScale, Viewmodel};
 
 pub const FILE: &str = "sunrise-extras.txt";

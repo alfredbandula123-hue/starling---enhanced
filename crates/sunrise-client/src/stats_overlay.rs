@@ -16,12 +16,19 @@ const LOW_WINDOW: usize = 1200;
 /// Recent frames in numbers (the Stats overlay, `sunrise-ctl perf`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameSummary {
+    /// Frames per second of the latest drawn frame.
+    pub current_fps: f32,
+    /// Average frames per second over the recent `HISTORY` frames.
     pub fps: f32,
     pub frame_ms: f32,
     pub worst_ms: f32,
     /// The average frame time of the slowest 1% of the last `LOW_WINDOW` frames, as frames
     /// per second (FrameStats' `low_1pct_fps`).
     pub low_1pct_fps: f32,
+    /// Frame-time consistency, 0..100%: 100% when every recent frame took the same time and
+    /// lower as the frame time varies. One standard deviation from the mean over the recent
+    /// `HISTORY` frames.
+    pub stability: f32,
     pub cpu_ms: f32,
     pub gpu_ms: f32,
 }
@@ -34,6 +41,12 @@ pub struct Frames {
     frames: VecDeque<(f32, f32, f32)>,
     /// Frame milliseconds over a longer window, for the 1% low.
     window: VecDeque<f32>,
+    /// The last summary, remade every few frames so a panel that draws every frame does
+    /// not sort the 1200-frame window each time.
+    cached: Option<FrameSummary>,
+    since_cached: u8,
+    /// Reused across summaries so the sort does not allocate each time.
+    scratch: Vec<f32>,
 }
 
 impl Frames {
@@ -47,26 +60,58 @@ impl Frames {
             self.window.pop_front();
         }
         self.window.push_back(frame_ms);
+        self.since_cached = self.since_cached.wrapping_add(1);
+        if self.cached.is_none() || self.since_cached >= 8 {
+            self.refresh();
+        }
+    }
+    fn refresh(&mut self) {
+        let Some(&(last_frame, ..)) = self.frames.back() else {
+            self.cached = None;
+            return;
+        };
+        let n = self.frames.len() as f32;
+        let (mut sum_frame, mut sum_cpu, mut sum_gpu, mut worst) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for &(frame, cpu, gpu) in &self.frames {
+            sum_frame += frame;
+            sum_cpu += cpu;
+            sum_gpu += gpu;
+            worst = worst.max(frame);
+        }
+        let frame_ms = sum_frame / n;
+        let variance = self
+            .frames
+            .iter()
+            .map(|f| {
+                let d = f.0 - frame_ms;
+                d * d
+            })
+            .sum::<f32>()
+            / n;
+        let mean = frame_ms.max(0.001);
+        let stability = (1.0 - variance.sqrt() / mean).clamp(0.0, 1.0) * 100.0;
+        self.scratch.clear();
+        self.scratch.extend(self.window.iter().copied());
+        self.scratch.sort_by(f32::total_cmp);
+        let slowest = self.scratch.len().div_ceil(100).max(1);
+        let slow = self.scratch[self.scratch.len() - slowest..]
+            .iter()
+            .sum::<f32>()
+            / slowest as f32;
+        self.cached = Some(FrameSummary {
+            current_fps: 1000.0 / last_frame.max(0.001),
+            fps: 1000.0 / mean,
+            frame_ms,
+            worst_ms: worst,
+            low_1pct_fps: 1000.0 / slow.max(0.001),
+            stability,
+            cpu_ms: sum_cpu / n,
+            gpu_ms: sum_gpu / n,
+        });
+        self.since_cached = 0;
     }
     pub fn summary(&self) -> Option<FrameSummary> {
-        if self.frames.is_empty() {
-            return None;
-        }
-        let n = self.frames.len() as f32;
-        let avg = |f: fn(&(f32, f32, f32)) -> f32| self.frames.iter().map(f).sum::<f32>() / n;
-        let frame_ms = avg(|f| f.0);
-        let mut sorted: Vec<f32> = self.window.iter().copied().collect();
-        sorted.sort_by(f32::total_cmp);
-        let slowest = sorted.len().div_ceil(100);
-        let slow = sorted[sorted.len() - slowest..].iter().sum::<f32>() / slowest as f32;
-        Some(FrameSummary {
-            fps: 1000.0 / frame_ms.max(0.001),
-            frame_ms,
-            worst_ms: self.frames.iter().map(|f| f.0).fold(0.0f32, f32::max),
-            low_1pct_fps: 1000.0 / slow.max(0.001),
-            cpu_ms: avg(|f| f.1),
-            gpu_ms: avg(|f| f.2),
-        })
+        self.cached
     }
 }
 
@@ -89,6 +134,8 @@ pub struct StatsView {
     pub render_distance: i32,
     pub backend: String,
     pub gpu: String,
+    /// The active Performance Center profile, already translated.
+    pub profile: String,
 }
 
 const GOOD: u32 = color::hex(0x7ed69a, 255);
@@ -119,16 +166,20 @@ impl StatsView {
                 };
                 lines.push((
                     format!(
-                        "{:.0} fps   frame {:.1} ms   1% low {:.0} fps",
-                        f.fps, f.frame_ms, f.low_1pct_fps
+                        "{:.0} fps now   {:.0} fps avg   1% low {:.0} fps",
+                        f.current_fps, f.fps, f.low_1pct_fps
                     ),
                     tint,
                 ));
                 lines.push((
                     format!(
-                        "cpu {:.1} ms   gpu {:.1} ms   worst {:.1} ms",
-                        f.cpu_ms, f.gpu_ms, f.worst_ms
+                        "frame {:.1} ms   stable {:.0}%   worst {:.1} ms",
+                        f.frame_ms, f.stability, f.worst_ms
                     ),
+                    color::text(),
+                ));
+                lines.push((
+                    format!("cpu {:.1} ms   gpu {:.1} ms", f.cpu_ms, f.gpu_ms),
                     color::text(),
                 ));
             }
@@ -196,6 +247,9 @@ impl StatsView {
             None => ("thermal -".into(), color::MUTED),
         };
         lines.push(thermal);
+        if !self.profile.is_empty() {
+            lines.push((format!("profile {}", self.profile), color::text()));
+        }
         lines.push((
             format!(
                 "render distance {}   {} · {}",
@@ -240,12 +294,15 @@ impl StatsView {
     pub fn json(&self) -> Value {
         let s = &self.system;
         json!({
+            "fps_now": self.frames.map(|f| f.current_fps),
             "fps": self.frames.map(|f| f.fps),
             "frame_ms": self.frames.map(|f| f.frame_ms),
             "worst_ms": self.frames.map(|f| f.worst_ms),
             "low_1pct_fps": self.frames.map(|f| f.low_1pct_fps),
+            "stability": self.frames.map(|f| f.stability),
             "cpu_ms": self.frames.map(|f| f.cpu_ms),
             "gpu_ms": self.frames.map(|f| f.gpu_ms),
+            "profile": self.profile,
             "memory": {
                 "rss_bytes": s.rss_bytes,
                 "pss_bytes": s.pss_bytes,
@@ -297,11 +354,14 @@ mod tests {
                 .any(|(l, _)| l == "RAM rss - MB   pss - MB   heap - MB")
         );
         assert!(lines.iter().any(|(l, _)| l == "thermal -"));
+        view.profile = "Balanced".into();
         view.frames = Some(FrameSummary {
+            current_fps: 61.0,
             fps: 59.6,
             frame_ms: 16.8,
             worst_ms: 40.2,
             low_1pct_fps: 31.0,
+            stability: 88.0,
             cpu_ms: 4.9,
             gpu_ms: 11.7,
         });
@@ -316,8 +376,13 @@ mod tests {
         let lines = view.lines();
         assert_eq!(
             lines[0],
-            ("60 fps   frame 16.8 ms   1% low 31 fps".into(), GOOD)
+            ("61 fps now   60 fps avg   1% low 31 fps".into(), GOOD)
         );
+        assert_eq!(
+            lines[1],
+            ("frame 16.8 ms   stable 88%   worst 40.2 ms".into(), color::text())
+        );
+        assert!(lines.iter().any(|(l, _)| l == "profile Balanced"));
         assert!(lines.iter().any(|(l, _)| l.starts_with("RAM rss 828 MB")));
         assert!(
             lines
@@ -328,5 +393,33 @@ mod tests {
         let json = view.json();
         assert_eq!(json["thermal"]["status"], "moderate");
         assert_eq!(json["world"]["render_distance"], 8);
+        assert_eq!(json["stability"], 88.0);
+        assert_eq!(json["fps_now"], 61.0);
+        assert_eq!(json["profile"], "Balanced");
+    }
+
+    #[test]
+    fn frames_cache_updates_and_measures_stability_without_reallocating() {
+        let mut frames = Frames::default();
+        assert!(frames.summary().is_none());
+        for _ in 0..120 {
+            frames.record(16.0, 4.0, Some(8.0));
+        }
+        let steady = frames.summary().unwrap();
+        assert!((steady.fps - 62.5).abs() < 0.01);
+        assert!((steady.stability - 100.0).abs() < 0.01);
+        // A single slow frame lowers stability and the latest frame's speed, and the summary
+        // refreshes at the first record (8 is the batch size).
+        frames.record(64.0, 4.0, Some(8.0));
+        let mixed = frames.summary().unwrap();
+        assert!(mixed.stability < 100.0);
+        assert!(mixed.current_fps < 20.0);
+        assert!(mixed.fps > 60.0);
+        // The sort buffer is reused, not dropped and rebuilt every summary.
+        let cap = frames.scratch.capacity();
+        for _ in 0..200 {
+            frames.record(16.0, 4.0, None);
+        }
+        assert!(frames.scratch.capacity() >= cap);
     }
 }

@@ -60,13 +60,16 @@ impl crate::game::ClientGame<'_> {
                 ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
             self.client.streaming.center_y = pos[1].floor() as i32;
         }
-        // Chunk loading: jobs ahead of the way the player moves go first.
+        // Chunk loading: jobs ahead of the way the player moves go first. The Performance
+        // Center's Chunk loading priority scales that bias: Nearby=0 (nearest first only),
+        // Balanced=0.5, Forward=1 (the original full bias).
+        let priority_scale = self.client.settings.extras.chunk_priority().movement_scale();
         self.client.streaming.movement_direction = match self.common.player.as_ref() {
             Some(p) => {
                 let (vx, vz) = (p.velocity.x as f32, p.velocity.z as f32);
                 let speed = vx.hypot(vz);
-                if speed > 0.05 {
-                    (vx / speed, vz / speed)
+                if speed > 0.05 && priority_scale > 0.0 {
+                    (vx / speed * priority_scale, vz / speed * priority_scale)
                 } else {
                     (0.0, 0.0)
                 }
@@ -247,9 +250,23 @@ impl crate::game::ClientGame<'_> {
                 let bottom = f64::from(self.common.world.bottom_y());
                 let cam_y = camera_pos.map_or(4, |pos| ((pos[1] - bottom) / 16.0).floor() as i32);
                 let far = |k: &(i32, i32, i32)| section_distance_sq(*k, centre, cam_y);
-                let order = Some((centre, cam_y));
+                // Finished meshes ahead of movement upload first too: the same forward bias as
+                // the chunk streamer, scaled by Chunk loading priority and quantized so a
+                // re-sort happens only as the direction changes, not every frame.
+                let (dir_x, dir_z) = self.client.streaming.movement_direction;
+                let dir_x = (dir_x * 4.0).round() as i8;
+                let dir_z = (dir_z * 4.0).round() as i8;
+                let order = Some((centre, cam_y, dir_x, dir_z));
                 let priority = |upload: &sunrise_client_render::streaming::MeshUpload| {
-                    std::cmp::Reverse(far(&upload.key))
+                    let base = far(&upload.key);
+                    let dx = i128::from(upload.key.0) - i128::from(centre.0);
+                    let dz = i128::from(upload.key.2) - i128::from(centre.1);
+                    // Fixed point with the distance scaled by 64: the forward dot product is
+                    // at most 4 per chunk of travel, so the bias removes a quarter of the
+                    // squared distance at most. A far section ahead never jumps ahead of a
+                    // much nearer one, and nearby chunks keep their ordering by the bias.
+                    let ahead = (dx * i128::from(dir_x) + dz * i128::from(dir_z)).max(0);
+                    std::cmp::Reverse(base * 64 - ahead * ahead)
                 };
                 let work = order_uploads(
                     pending,
@@ -583,5 +600,25 @@ pub(in crate::game) mod tests {
         assert_eq!(waiting.pop(), Some((4, "waiting")));
         assert_eq!(waiting.pop(), Some((9, "middle")));
         assert_eq!(waiting.pop(), Some((20, "far")));
+    }
+
+    #[test]
+    fn forward_upload_bias_prefers_sections_ahead_without_changing_visuals() {
+        // Two sections at the same distance: one one chunk ahead (+x), one behind (-x).
+        let far = |x: i32| {
+            let k = (x, 0, 0);
+            section_distance_sq(k, (0, 0), 4)
+        };
+        let priority = |x: i32, dir_x: i8| {
+            let base = far(x);
+            let ahead = (i128::from(x) * i128::from(dir_x)).max(0);
+            std::cmp::Reverse(base * 64 - ahead * ahead)
+        };
+        // Larger keys pop first, so with a direction the ahead section ranks before the
+        // behind one; without, they tie.
+        assert!(priority(1, 4) > priority(-1, 4));
+        assert_eq!(priority(1, 0), priority(-1, 0));
+        // The bias never makes a far section beat a much nearer one.
+        assert!(priority(0, 4) > priority(8, 4));
     }
 }
