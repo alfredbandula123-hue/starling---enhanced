@@ -13,7 +13,7 @@ sunrise-prepare makes from the player's own copy are made on the phone, or copie
     python3 packaging/android/build_apk.py --install       # and adb install it
     python3 packaging/android/build_apk.py --zip           # and a zip of it to send
     python3 packaging/android/build_apk.py --dev           # Starling Dev, beside the release
-    python3 packaging/android/build_apk.py --preview       # Enhanced A3 test build (io.github.juanluci.starling.clone)
+    python3 packaging/android/build_apk.py --preview       # Enhanced A3 test build (io.github.juanluci.starling.clone2)
 
 Needs the Android SDK (ANDROID_HOME, else the default folder) with the build-tools, platform and
 NDK pinned below, the aarch64-linux-android Rust target, cargo-ndk and a JDK (javac, keytool,
@@ -39,11 +39,12 @@ APPLICATION_ID = "io.github.juanluci.starling"
 LABEL = "Enhanced A3"
 # --dev and --preview: an app of its own, installed beside the release (which a build signed with
 # another key cannot install over), with its own folder (StarlingActivity.sharedFolder: StarlingDev,
-# StarlingClone) and its own sign-in and game files. The preview/test build uses the .clone package
-# and the visible name Enhanced A3 Clone, so it installs beside earlier .preview test builds;
-# builds of each package install over earlier ones. A test build shows no Preview branding.
+# StarlingClone2) and its own sign-in and game files. The preview/test build uses the .clone2 package
+# and the visible name Enhanced A3 Clone 2, so it installs beside the release, the earlier .clone
+# test builds and earlier .preview test builds; builds of each package install over earlier ones.
+# A test build shows no Preview branding.
 DEV_SUFFIX = ".dev"
-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".clone", " Clone")}
+VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".clone2", " Clone 2")}
 VERSION_NAME = "0.9.3"
 VERSION_CODE = 18
 MIN_SDK = 26  # AAudio (cpal)
@@ -360,9 +361,15 @@ def compile_java(build_tools, android_jar, out):
 
 
 def variant_token(variant):
-    """The token a test build wears in its versionName and APK name: the --preview key keeps its
-    .clone package (install compatibility) but shows 'test', never Preview branding."""
+    """The token a test build wears in its versionName: the --preview key keeps its
+    .clone2 package (install compatibility) but shows 'test', never Preview branding."""
     return "test" if variant == "preview" else variant
+
+
+def variant_apk_token(variant):
+    """The token a test build wears in its APK name: its package suffix without the dot, so
+    the APK is named starling-clone2-... and never carries Preview branding."""
+    return VARIANTS[variant][0].lstrip(".") if variant else ""
 
 
 def version_name(variant):
@@ -550,7 +557,7 @@ def main():
     parser.add_argument(
         "--online", action="store_true",
         help="the online-only Starling (the release under Sunrise): no offline profiles or Ely.by accounts, "
-             "its APK named starling[-preview]-online-...; Starling's own release plays offline too",
+             "its APK named starling[-dev|-clone2]-online-...; Starling's own release plays offline too",
     )
     parser.add_argument(
         "--check", action="store_true",
@@ -620,7 +627,7 @@ def main():
     add_code(out / "base.apk", libraries, dex, out / "unsigned.apk", args.abi)
     aligned = out / "aligned.apk"
     run(tool(build_tools, "zipalign"), "-P", "16", "-f", "4", out / "unsigned.apk", aligned)
-    kind = ("-" + variant if variant else "") + ("-online" if args.online else "")
+    kind = ("-" + variant_apk_token(variant) if variant else "") + ("-online" if args.online else "")
     apk = out / f"starling{kind}-{VERSION_NAME}-{args.abi}.apk"
     sign(build_tools, aligned, apk, out)
     print(apk)
