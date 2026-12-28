@@ -408,6 +408,7 @@
   "sunrise.performance.workers.about": "Threads for world work. Auto picks a safe count for this device; a lower count can reduce CPU contention.",
   "sunrise.gui_scaling.enable": "Enable scaling",
   "sunrise.gui_scaling.enable.about": "Use a separate scale for %s. Off: it keeps the game's normal GUI scale.",
+  "sunrise.gui_scaling.interface.armor_hud": "Armor HUD",
   "sunrise.gui_scaling.interface.chat": "Chat GUI",
   "sunrise.gui_scaling.interface.creative": "Creative Inventory",
   "sunrise.gui_scaling.interface.health_hunger": "Health and Hunger HUD",

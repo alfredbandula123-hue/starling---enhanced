@@ -185,6 +185,10 @@ impl crate::game::ClientGame<'_> {
             "minecraft:title" => (I::PlayerHud, A::Center),
             "minecraft:scoreboard_sidebar" => (I::PlayerHud, A::RightCenter),
             "minecraft:tab_list" => (I::PlayerHud, A::TopCenter),
+            "armorhud:armor_hud" => {
+                self.scale_armor_hud_layer(batch, start);
+                return;
+            }
             _ => return,
         };
         let f = self.gui_interface_scale(interface);
@@ -201,6 +205,58 @@ impl crate::game::ClientGame<'_> {
             A::RightCenter => (w, h / 2.0),
         };
         batch.scale_ui_since(start, cx, cy, f, f);
+    }
+
+    /// Scales Armor HUD's layer about its bottom edge next to the hotbar, keeps its gap to a
+    /// scaled hotbar, keeps it on screen, and lifts it above the hotbar only when the screen is
+    /// too narrow to fit it beside the hotbar at its chosen size.
+    fn scale_armor_hud_layer(&self, batch: &mut HudBatch, start: usize) {
+        let f = self.gui_interface_scale(GuiInterface::ArmorHud);
+        if f == 1.0 {
+            return;
+        }
+        let (w, h) = (batch.width, batch.height);
+        let Some([x, y, bw, bh]) = batch.visible_vertex_bounds(start) else {
+            return;
+        };
+        let hotbar = self.gui_interface_scale(GuiInterface::Hotbar);
+        let half_hotbar = 91.0 * hotbar;
+        let left = x + bw / 2.0 < w / 2.0;
+        let side = if left { -1.0 } else { 1.0 };
+        let inner_at_100 = if left { x + bw } else { x };
+        let inner_wanted = w / 2.0 + side * (half_hotbar + 7.0);
+        let shift = inner_wanted - inner_at_100;
+        let anchor_x = inner_at_100 + shift;
+        let anchor_y = y + bh;
+        batch.scale_ui_since(start, anchor_x, anchor_y, f, f);
+        // Keep the scaled widget inside the screen. Moving it inward from a screen edge is the
+        // only way to stop clipping there; the hotbar overlap check below lifts it clear.
+        if let Some([nx, ny, nw, nh]) = batch.visible_vertex_bounds(start) {
+            let mut dx = 0.0;
+            if nx < 0.0 {
+                dx = -nx;
+            } else if nx + nw > w {
+                dx = w - (nx + nw);
+            }
+            let mut dy = 0.0;
+            if ny < 0.0 {
+                dy = -ny;
+            } else if ny + nh > h {
+                dy = h - (ny + nh);
+            }
+            if dx != 0.0 || dy != 0.0 {
+                batch.translate_ui_since(start, dx, dy);
+            }
+        }
+        // If the scaled widget reaches the hotbar, lift it just above the hotbar's scaled row.
+        if let Some([nx, ny, nw, nh]) = batch.visible_vertex_bounds(start) {
+            let (hx0, hx1) = (w / 2.0 - half_hotbar, w / 2.0 + half_hotbar);
+            let hy0 = h - 22.0 * hotbar;
+            if nx < hx1 && nx + nw > hx0 && ny + nh > hy0 {
+                let dy = hy0 - 2.0 - (ny + nh);
+                batch.translate_ui_since(start, 0.0, dy);
+            }
+        }
     }
 
     pub(in crate::game) fn interface_point(&self, p: [f32; 2], scale: f32) -> (f32, f32) {

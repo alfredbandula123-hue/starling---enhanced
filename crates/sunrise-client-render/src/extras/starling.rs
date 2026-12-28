@@ -189,9 +189,10 @@ pub enum GuiInterface {
     HealthHunger,
     OtherMenus,
     Creative,
+    ArmorHud,
 }
 impl GuiInterface {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Inventory,
         Self::Pause,
         Self::Chat,
@@ -200,6 +201,7 @@ impl GuiInterface {
         Self::HealthHunger,
         Self::OtherMenus,
         Self::Creative,
+        Self::ArmorHud,
     ];
     /// The line in `sunrise-extras.txt` that keeps this interface's setting.
     pub const fn key(self) -> &'static str {
@@ -212,6 +214,7 @@ impl GuiInterface {
             Self::HealthHunger => "guiScale.healthHunger",
             Self::OtherMenus => "guiScale.otherMenus",
             Self::Creative => "guiScale.creative",
+            Self::ArmorHud => "guiScale.armorHud",
         }
     }
     pub const fn caption_key(self) -> &'static str {
@@ -224,6 +227,7 @@ impl GuiInterface {
             Self::HealthHunger => "sunrise.gui_scaling.interface.health_hunger",
             Self::OtherMenus => "sunrise.gui_scaling.interface.other_menus",
             Self::Creative => "sunrise.gui_scaling.interface.creative",
+            Self::ArmorHud => "sunrise.gui_scaling.interface.armor_hud",
         }
     }
     /// The allowed percent range, low to high. The hotbar stops at 125% so a larger hotbar
@@ -400,12 +404,18 @@ mod tests {
         assert_eq!(e.gui_scale(GuiInterface::Hotbar).percent, 50);
         e.set_gui_scale_enabled(GuiInterface::Chat, true);
         e.set_gui_scale_percent(GuiInterface::Chat, 90);
+        // Armor HUD has the 50-150% range and its own persisted line.
+        e.set_gui_scale_enabled(GuiInterface::ArmorHud, true);
+        e.set_gui_scale_percent(GuiInterface::ArmorHud, 150);
+        assert_eq!(e.gui_scale(GuiInterface::ArmorHud).percent, 150);
+        assert_eq!(e.gui_scale_factor(GuiInterface::ArmorHud), 1.5);
         e.save(&dir);
         let mut read = Extras::load(&dir);
         assert_eq!(read.gui_scale(GuiInterface::Inventory).percent, 85);
         assert!(read.gui_scale(GuiInterface::Inventory).enabled);
         assert!(read.gui_scale(GuiInterface::Chat).enabled);
         assert_eq!(read.gui_scale_factor(GuiInterface::Chat), 0.9);
+        assert_eq!(read.gui_scale(GuiInterface::ArmorHud).percent, 150);
         assert!(!read.gui_scale(GuiInterface::Hotbar).enabled);
         // Reset removes only that interface's line and returns it to normal.
         read.reset_gui_scale(GuiInterface::Inventory);
@@ -417,6 +427,7 @@ mod tests {
         assert_eq!(read.gui_scale(GuiInterface::Inventory), GuiScale::default());
         assert_eq!(read.gui_scale_factor(GuiInterface::Inventory), 1.0);
         assert_eq!(read.gui_scale(GuiInterface::Chat).percent, 90);
+        assert_eq!(read.gui_scale(GuiInterface::ArmorHud).percent, 150);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

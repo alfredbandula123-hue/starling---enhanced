@@ -379,11 +379,23 @@ def patched(set_id: str, mixins: list[dict], folder: Path, commit: str, abi: str
     for m in mixins:
         own = tomllib.loads((m["work"] / "Cargo.toml").read_text())
         owns.append((own.get("lib", {}).get("name") or own["package"]["name"].replace("-", "_"), m))
-    # The crates from crates.io the game's own source names (`winit`), as sunrise-client takes them: its Android
-    # table's over its own.
+    # The crates from crates.io the game's own source names (`winit`), as the game's crates take them:
+    # sunrise-client first (its Android table over its own), then every other crate of the workspace, so a
+    # copied lower-crate module (`sunrise_theme`'s `pub use ... as theme` in sunrise-client-gameplay) finds
+    # its dependencies too.
     game = tomllib.loads((ROOT / "crates" / "sunrise-client" / "Cargo.toml").read_text())
     external = dict(game.get("dependencies", {}))
     external.update(game.get("target", {}).get('cfg(target_os = "android")', {}).get("dependencies", {}))
+    manifests = [ROOT / "crates" / "sunrise-client" / "Cargo.toml",
+                 *sorted((ROOT / "crates").glob("*/Cargo.toml"))]
+    for manifest in dict.fromkeys(manifests):
+        data = tomllib.loads(manifest.read_text())
+        tables = [data.get("dependencies", {})]
+        tables += [target.get("dependencies", {}) for target in (data.get("target") or {}).values()
+                   if isinstance(target, dict)]
+        for table in tables:
+            for dep, spec in table.items():
+                external.setdefault(dep, spec)
     names = result["names"]
     crates = []
     for name in names:
@@ -409,7 +421,8 @@ def patched(set_id: str, mixins: list[dict], folder: Path, commit: str, abi: str
                 lines.append(f'{other} = {{ path = "{(folder / f"{set_id}-patched-{other}").as_posix()}", '
                              f'package = "smod-{set_id}-patched-{other}" }}')
         for lib_name, path in sorted(libraries.items()):
-            if re.search(r"\b" + re.escape(lib_name) + r"\s*::", text):
+            # A copied module can also re-export a workspace library (`pub use sunrise_theme as theme;`).
+            if re.search(r"\b" + re.escape(lib_name) + r"(?:\s*::|\s+as\s+\w+)", text):
                 package = tomllib.loads((path / "Cargo.toml").read_text())["package"]["name"]
                 # No default features: the APK's own build (crates/sunrise-android) names the game's, and the
                 # defaults would bring the desktop's (controllers: hidapi, libudev).
@@ -631,16 +644,21 @@ def short(path: str) -> str:
 
 
 def retarget(mod_id: str, work: Path) -> list[str]:
-    """Starling: a Horizon mod's `[native.*]` rows, made for Horizon's game, moved to this one. Its crates are Sunrise's
-    (`horizon_client` is `sunrise_client`); a target whose module moved in the sync is found in the staged game's
-    function index by its type and name, when exactly one function there has them; a support module's file is the
-    same file under the renamed crate, or the game crate's root. The rows' bindings name the same crates. Writes the
-    manifest back; returns what it could not place, for the build's log."""
+    """Starling: a mod's `[native.*]` rows, made for Horizon's game or an older Sunrise, moved to this one.
+    Horizon's crates are Sunrise's (`horizon_client` is `sunrise_client`); a target whose module moved is found in
+    the staged game's function index by its type and name, when exactly one function there has them; a support
+    module's file is the same file under the renamed crate, the game crate's root, or the gameplay crate's file.
+    Old `sunrise_client::` unified-crate targets are found the same way in the split crates. Writes the manifest
+    back; returns what it could not place, for the build's log."""
     manifest_path = work / "sunrise-mod.toml"
     text = manifest_path.read_text(encoding="utf-8")
-    if "horizon_" not in text and "crates/horizon-" not in text:
+    horizon = "horizon_" in text or "crates/horizon-" in text
+    old_sunrise = re.search(r'(?m)^\s*target\s*=\s*"sunrise_client::', text) or \
+        re.search(r'(?m)^\s*file\s*=\s*"crates/sunrise-client/', text)
+    if not horizon and not old_sunrise:
         return []
-    index = json.loads((ROOT / "functions.json").read_text())["functions"]
+    index_file = ROOT / "functions.json"
+    index = json.loads(index_file.read_text())["functions"] if index_file.is_file() else {}
     by_short = {}
     for key in index:
         by_short.setdefault(short(key), []).append(key)
@@ -655,14 +673,20 @@ def retarget(mod_id: str, work: Path) -> list[str]:
         if short(renamed) in by_short:
             return renamed
         crate = renamed.split("::")[0]
+        if crate == "sunrise_client":
+            # Old unified-crate targets moved into the split gameplay/common crates.
+            crates = {"sunrise_client", "sunrise_client_gameplay",
+                      "sunrise_gameplay_common", "sunrise_gameplay"}
+        else:
+            crates = {crate}
         tail = "::".join(short(renamed).split("::")[-2:])
-        found = [k for k in by_tail.get(tail, []) if k.split("::")[0] == crate]
+        found = [k for k in by_tail.get(tail, []) if k.split("::")[0] in crates]
         if len(found) == 1:
             return found[0]
-        # The function alone, when its type moved or was renamed too: only where one function of the crate has
-        # the name.
+        # The type may have been renamed too (`Game` -> `ClientGame`): only where one function of the
+        # game's crate has the name.
         name = short(renamed).split("::")[-1]
-        found = [k for k in index if k.split("::")[0] == crate and short(k).split("::")[-1] == name]
+        found = [k for k in index if k.split("::")[0] in crates and short(k).split("::")[-1] == name]
         if len(found) == 1:
             return found[0]
         unplaced.append(target)
@@ -676,22 +700,90 @@ def retarget(mod_id: str, work: Path) -> list[str]:
     def file_line(match: re.Match) -> str:
         path = re.sub(r"crates/horizon-", "crates/sunrise-", match.group(2))
         if not (ROOT / path).is_file():
+            moved = re.sub(r"^crates/sunrise-client/", "crates/sunrise-client-gameplay/", path)
+            if (ROOT / moved).is_file():
+                return f'{match.group(1)}"{moved}"'
             unplaced.append(match.group(2))
             path = "crates/sunrise-client/src/game.rs"
         return f'{match.group(1)}"{path}"'
 
     text = re.sub(r'(?m)^(\s*file\s*=\s*)"(crates/[^"]+)"', file_line, text)
-    # Bindings' types and the rest: the crates under their Sunrise names.
+    # Supercam 1.0.3's settings card hooks the old options page's private methods, which this game build does
+    # not copy for mods. Leave its card rows and module out: Sunrise's own native settings page shows the same
+    # registered settings, and the mod's setting_changed hook and FOV tick glue still run.
+    if mod_id == "supercam":
+        blocks = re.split(r"(?m)^(?=\[\[native\.)", text)
+        kept = []
+        dropped = []
+        for block in blocks:
+            if block.startswith("[[native.mixin]]") and any(
+                    f'target = "{target}"' in block for target in unplaced):
+                dropped.append("mixin")
+                continue
+            if block.startswith("[[native.module]]") and re.search(r'(?m)^\s*id\s*=\s*"card"\s*$', block):
+                dropped.append("card module")
+                continue
+            kept.append(block)
+        if dropped:
+            text = "".join(kept)
+            unplaced = [target for target in unplaced if target not in text]
+            print(f"mods: {mod_id}: {', '.join(dropped)} left out: the options page methods are not copyable in "
+                  f"this build; Sunrise's built-in settings page is used")
+        # `turn_player` now returns bool (true when the player was turned) and names its deltas
+        # dx/dy; the old HEAD helper returned ControlFlow<()> and used xo/yo.
+        blocks = re.split(r"(?m)^(?=\[\[native\.)", text)
+        for i, block in enumerate(blocks):
+            if block.startswith("[[native.mixin]]") and "::turn_player\"" in block:
+                block = block.replace('value = "xo"', 'value = "dx"')
+                block = block.replace('value = "yo"', 'value = "dy"')
+                blocks[i] = block
+        text = "".join(blocks)
+        turn_helper = work / "src" / "mixins" / "turn.rs"
+        if turn_helper.is_file():
+            code = turn_helper.read_text(encoding="utf-8")
+            fixed = code.replace("ControlFlow<()>", "ControlFlow<bool>")
+            fixed = fixed.replace("ControlFlow::Break(())", "ControlFlow::Break(true)")
+            if fixed != code:
+                turn_helper.write_text(fixed, encoding="utf-8")
+    # Bindings' types and the rest: the crates under their Sunrise names, and the old game type name.
     text = HORIZON_CRATE.sub("sunrise_", text)
+    text = text.replace("crate::game::Game<'_>", "crate::game::ClientGame<'_>")
+    text = text.replace("crate::game::Game", "crate::game::ClientGame")
     manifest_path.write_bytes(text.encode("utf-8"))
     for source in (work / "src").rglob("*.rs"):
         code = source.read_text(encoding="utf-8")
-        renamed = HORIZON_CRATE.sub("sunrise_", code)
-        if renamed != code:
-            source.write_bytes(renamed.encode("utf-8"))
+        rewritten = HORIZON_CRATE.sub("sunrise_", code)
+        rewritten = rewritten.replace("crate::game::Game<'_>", "crate::game::ClientGame<'_>")
+        rewritten = rewritten.replace("crate::game::Game", "crate::game::ClientGame")
+        rewritten = rewritten.replace("use super::Game;", "use super::ClientGame;")
+        # ButtonState.label was renamed to ButtonState.message; old mods assign `state.label = ...`.
+        if "Button::new" in rewritten:
+            rewritten = re.sub(r"\bstate\.label(\s*=)", r"state.message\1", rewritten)
+        if rewritten != code:
+            source.write_bytes(rewritten.encode("utf-8"))
     if unplaced:
         print(f"mods: {mod_id}: not placed in this game: {', '.join(unplaced)}")
     return unplaced
+
+
+def legacy_sources(work: Path) -> None:
+    """Old Sunrise sources brought to names this build has: the game type `Game` is `ClientGame` now, and
+    `ButtonState.label` is `ButtonState.message` (Pingwheel 0.5.5 and earlier assign `state.label = ...`)."""
+    for source in (work / "src").rglob("*.rs"):
+        code = source.read_text(encoding="utf-8")
+        rewritten = code.replace("crate::game::Game<'_>", "crate::game::ClientGame<'_>")
+        rewritten = rewritten.replace("crate::game::Game", "crate::game::ClientGame")
+        if "use super::Game;" in rewritten:
+            rewritten = rewritten.replace("use super::Game;", "use super::ClientGame;")
+            rewritten = re.sub(r"\bGame\b", "ClientGame", rewritten)
+        if "use super::ClientGame;" in rewritten or "crate::game::ClientGame" in rewritten:
+            rewritten = re.sub(r"\bgame\.settings\b", "game.client.settings", rewritten)
+            rewritten = rewritten.replace("Game::options_path()",
+                                          "sunrise_gameplay_common::game::options_path()")
+        if "Button::new" in rewritten:
+            rewritten = re.sub(r"\bstate\.label(\s*=)", r"state.message\1", rewritten)
+        if rewritten != code:
+            source.write_bytes(rewritten.encode("utf-8"))
 
 
 def call_args(text: str, open_paren: int) -> tuple[int, int]:
@@ -788,6 +880,8 @@ def stage_package(path: Path, folder: Path, template: str, commit: str, release:
     if horizon:
         horizon_layer(work)
     side = SIDES.get(manifest.get("side", "both"), "Both")
+    if not horizon:
+        legacy_sources(work)
     if tables:
         if not horizon:
             compat(work)
