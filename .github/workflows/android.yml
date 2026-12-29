@@ -142,9 +142,11 @@ jobs:
       # The checkout becomes the staged copy (the slots and functions.json, internals.json, loops.json beside the source);
       # its .git stays, so build_apk.py still names the commit.
       - name: The staged game
-        # Every arm64 build but a dispatch that turns it off: the store's bases are staged (store_base.sh), and a mod
-        # library built beside one loads only in a game built the same way.
-        if: (github.event_name != 'workflow_dispatch' || inputs.staged) && matrix.abi == 'arm64-v8a'
+        # Every dylib build (arm64-v8a and armeabi-v7a) but a dispatch that turns it off: the store's bases are
+        # staged (store_base.sh), and a mod library built beside one loads only in a game built the same way. A
+        # library with mixin rows names the staged game's replacement slots and widened symbols, which an unstaged
+        # game does not export, so it fails to open and the loader leaves every native mod out.
+        if: (github.event_name != 'workflow_dispatch' || inputs.staged) && (matrix.abi == 'arm64-v8a' || matrix.abi == 'armeabi-v7a')
         run: |
           staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
           rsync -a --delete --exclude .git --exclude target "$staged/" ./
