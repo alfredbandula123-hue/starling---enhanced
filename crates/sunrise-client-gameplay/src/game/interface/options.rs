@@ -337,6 +337,7 @@ impl crate::game::ClientGame<'_> {
                 super::packs::pack_configs(&self.common.vanilla_root());
         }
     }
+    #[sunrise_mod_api_macros::replaceable]
     pub(in crate::game::client_side) fn draw_options(
         &mut self,
         batch: &mut HudBatch,
@@ -428,6 +429,7 @@ impl crate::game::ClientGame<'_> {
             _ => {}
         }
     }
+    #[sunrise_mod_api_macros::replaceable]
     pub(in crate::game::client_side) fn options_mouse(
         &mut self,
         pressed: bool,
@@ -465,6 +467,7 @@ impl crate::game::ClientGame<'_> {
         self.handle_option_events(events)?;
         Ok(handled)
     }
+    #[sunrise_mod_api_macros::replaceable]
     pub(in crate::game::client_side) fn options_drag(&mut self) -> Result<bool> {
         let size = self.gui_size();
         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
@@ -483,6 +486,7 @@ impl crate::game::ClientGame<'_> {
         self.handle_option_events(events)?;
         Ok(handled)
     }
+    #[sunrise_mod_api_macros::replaceable]
     pub(in crate::game::client_side) fn options_key(
         &mut self,
         key: KeyCode,
@@ -541,6 +545,7 @@ impl crate::game::ClientGame<'_> {
     /// The wheel on the options. A finger's scroll (`finger`) only scrolls: a list moved by a
     /// finger that landed on a cycle button must not cycle it at each step, as a mouse wheel over it
     /// does (`CycleButton.mouseScrolled`).
+    #[sunrise_mod_api_macros::replaceable]
     pub(in crate::game::client_side) fn options_scroll(
         &mut self,
         amount: f32,

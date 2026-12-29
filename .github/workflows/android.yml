@@ -44,9 +44,9 @@ on:
         type: boolean
         default: true
       game_build_id:
-        description: The game build the APK names to native mods (a full commit; empty, this one). A fix outside the mod API keeps the store's libraries of that build
+        description: The game build the APK names to native mods (a full commit; empty, this commit). Keep it equal to the commit the store base is built from
         type: string
-        default: 'e8f7d1528fd3384287110e52b62f770e0bae0df6'
+        default: ''
       online:
         description: The online-only Starling (the release under Sunrise; build_apk.py --online), APKs named starling[-preview]-online-...; off, Starling's own, which plays offline too
         type: boolean
