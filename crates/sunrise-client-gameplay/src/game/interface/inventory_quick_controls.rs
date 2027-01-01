@@ -4,6 +4,10 @@
 //! name, a target item id, a destination hotbar slot (0..=8), an automatic
 //! close flag and an enabled flag. Activation uses the open menu's normal
 //! SWAP transaction, so items are swapped, never overwritten or duplicated.
+use super::quick_look::{
+    LookAction, QuickLook, apply_look_action, draw_look_editor, draw_quick_button,
+    look_editor_click, look_editor_layout,
+};
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -16,6 +20,10 @@ use winit::keyboard::KeyCode;
 const QUICK_CONTROLS_FILE: &str = "quick-controls.json";
 const QUICK_CONTROLS_NAME_MAX: usize = 24;
 const QUICK_ROW_H: f32 = 18.0;
+/// Item-name search mode (the original behavior).
+const MODE_ITEM: u8 = 0;
+/// Inventory-location to hotbar mode: sources and destinations paired by order.
+const MODE_SLOTS: u8 = 1;
 const QUICK_ROW_GAP: f32 = 4.0;
 const QUICK_LIST_ROW_H: f32 = 20.0;
 const QUICK_LIST_ROW_GAP: f32 = 2.0;
@@ -25,7 +33,7 @@ fn quick_controls_enabled_default() -> bool {
 }
 
 /// One player-created inventory quick control.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct InventoryQuickControl {
     #[serde(default)]
     pub name: String,
@@ -38,6 +46,22 @@ pub struct InventoryQuickControl {
     pub auto_close: bool,
     #[serde(default = "quick_controls_enabled_default")]
     pub enabled: bool,
+    /// [`MODE_ITEM`] or [`MODE_SLOTS`].
+    #[serde(default)]
+    pub mode: u8,
+    /// Slot-based sources, in selection order: game slot ids 0..35 or 500..=504.
+    #[serde(default)]
+    pub sources: Vec<u16>,
+    /// Slot-based destinations, in selection order: hotbar slots 0..=8.
+    #[serde(default)]
+    pub targets: Vec<u8>,
+    /// This button's own appearance.
+    #[serde(default)]
+    pub look: QuickLook,
+}
+
+pub(in crate::game) fn valid_source_slot(slot: u16) -> bool {
+    slot < 36 || (500..=504).contains(&slot)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -47,13 +71,17 @@ struct InventoryQuickControlsFile {
 }
 
 /// The form draft before it is saved into the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QuickControlDraft {
     pub name: String,
     pub item: String,
     pub hotbar_slot: u8,
     pub auto_close: bool,
     pub enabled: bool,
+    pub mode: u8,
+    pub sources: Vec<u16>,
+    pub targets: Vec<u8>,
+    pub look: QuickLook,
 }
 
 impl QuickControlDraft {
@@ -64,6 +92,10 @@ impl QuickControlDraft {
             hotbar_slot: button.hotbar_slot.min(8),
             auto_close: button.auto_close,
             enabled: button.enabled,
+            mode: button.mode.min(MODE_SLOTS),
+            sources: button.sources.clone(),
+            targets: button.targets.clone(),
+            look: button.look,
         }
     }
 
@@ -74,6 +106,10 @@ impl QuickControlDraft {
             hotbar_slot: 0,
             auto_close: false,
             enabled: true,
+            mode: MODE_ITEM,
+            sources: Vec::new(),
+            targets: Vec::new(),
+            look: QuickLook::default(),
         }
     }
 
@@ -86,6 +122,42 @@ impl QuickControlDraft {
             .collect();
         if name.is_empty() {
             return Err(lang::tr("a3.quick_controls.error_name", &[]));
+        }
+        let mut look = self.look;
+        look.sanitize();
+        if self.mode == MODE_SLOTS {
+            if self.sources.is_empty() {
+                return Err(lang::tr("a3.quick_controls.error_sources", &[]));
+            }
+            if self.sources.len() != self.targets.len() {
+                return Err(lang::tr("a3.quick_controls.error_pairs", &[]));
+            }
+            if self.sources.len() > 9 {
+                return Err(lang::tr("a3.quick_controls.error_pairs", &[]));
+            }
+            let mut seen_sources = std::collections::BTreeSet::new();
+            for &src in &self.sources {
+                if !valid_source_slot(src) || !seen_sources.insert(src) {
+                    return Err(lang::tr("a3.quick_controls.error_dupe", &[]));
+                }
+            }
+            let mut seen_targets = std::collections::BTreeSet::new();
+            for &dst in &self.targets {
+                if dst > 8 || !seen_targets.insert(dst) {
+                    return Err(lang::tr("a3.quick_controls.error_dupe", &[]));
+                }
+            }
+            return Ok(InventoryQuickControl {
+                name,
+                item: String::new(),
+                hotbar_slot: self.targets.first().copied().unwrap_or(0).min(8),
+                auto_close: self.auto_close,
+                enabled: self.enabled,
+                mode: MODE_SLOTS,
+                sources: self.sources.clone(),
+                targets: self.targets.clone(),
+                look,
+            });
         }
         let item = self.item.trim();
         if item.is_empty() {
@@ -100,6 +172,10 @@ impl QuickControlDraft {
             hotbar_slot: self.hotbar_slot,
             auto_close: self.auto_close,
             enabled: self.enabled,
+            mode: MODE_ITEM,
+            sources: Vec::new(),
+            targets: Vec::new(),
+            look,
         })
     }
 }
@@ -114,6 +190,8 @@ pub struct InventoryQuickControlsUi {
     pub editing: Option<QuickControlDraft>,
     pub editing_index: Option<usize>,
     pub selecting_item: bool,
+    pub selecting_slots: bool,
+    pub look_open: bool,
     pub name_focused: bool,
     pub status: String,
     pub list_page: usize,
@@ -129,6 +207,8 @@ impl Default for InventoryQuickControlsUi {
             editing: None,
             editing_index: None,
             selecting_item: false,
+            selecting_slots: false,
+            look_open: false,
             name_focused: false,
             status: String::new(),
             list_page: 0,
@@ -139,7 +219,11 @@ impl Default for InventoryQuickControlsUi {
 
 impl InventoryQuickControlsUi {
     pub(in crate::game) fn overlay_open(&self) -> bool {
-        self.modal_open || self.editing.is_some() || self.selecting_item
+        self.modal_open
+            || self.editing.is_some()
+            || self.selecting_item
+            || self.selecting_slots
+            || self.look_open
     }
 }
 
@@ -155,7 +239,7 @@ fn parse_quick_controls(bytes: &[u8]) -> Vec<InventoryQuickControl> {
         .into_iter()
         .filter_map(|mut button| {
             let item = button.item.trim().to_owned();
-            if item.is_empty() {
+            if button.mode.min(MODE_SLOTS) != MODE_SLOTS && item.is_empty() {
                 return None;
             }
             let mut name: String = button
@@ -173,6 +257,34 @@ fn parse_quick_controls(bytes: &[u8]) -> Vec<InventoryQuickControl> {
             button.name = name;
             button.item = item;
             button.hotbar_slot = button.hotbar_slot.min(8);
+            button.mode = button.mode.min(MODE_SLOTS);
+            button.look.sanitize();
+            if button.mode == MODE_SLOTS {
+                let mut sources = Vec::new();
+                for src in button.sources.drain(..) {
+                    if valid_source_slot(src) && !sources.contains(&src) && sources.len() < 9 {
+                        sources.push(src);
+                    }
+                }
+                let mut targets = Vec::new();
+                for dst in button.targets.drain(..) {
+                    if dst <= 8 && !targets.contains(&dst) && targets.len() < 9 {
+                        targets.push(dst);
+                    }
+                }
+                let pairs = sources.len().min(targets.len());
+                sources.truncate(pairs);
+                targets.truncate(pairs);
+                if pairs == 0 {
+                    return None;
+                }
+                button.sources = sources;
+                button.targets = targets;
+            } else {
+                button.mode = MODE_ITEM;
+                button.sources.clear();
+                button.targets.clear();
+            }
             Some(button)
         })
         .collect()
@@ -291,40 +403,84 @@ fn enabled_count(buttons: &[InventoryQuickControl]) -> usize {
     buttons.iter().filter(|button| button.enabled).count()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct QuickFormRects {
     modal: [f32; 4],
     name: [f32; 4],
+    mode_item: [f32; 4],
+    mode_slots: [f32; 4],
     item: [f32; 4],
+    sources: [f32; 4],
     slot_minus: [f32; 4],
     slot_plus: [f32; 4],
+    target_buttons: Vec<[f32; 4]>,
     auto_close: [f32; 4],
     enabled: [f32; 4],
     save: [f32; 4],
     cancel: [f32; 4],
+    look: [f32; 4],
 }
 
 fn quick_controls_form_rects(w: f32, h: f32) -> QuickFormRects {
-    let mw = (w - 16.0).clamp(240.0, 330.0);
-    let mh = (h - 12.0).clamp(196.0, 222.0);
+    let mw = (w - 16.0).clamp(250.0, 340.0);
+    let mh = (h - 8.0).clamp(206.0, 232.0);
     let mx = ((w - mw) * 0.5).floor();
-    let my = ((h - mh) * 0.5).floor();
+    let my = ((h - mh) * 0.5).max(2.0);
     let field_x = mx + 8.0;
     let field_w = (mw - 16.0).max(40.0);
-    let half_gap = 4.0;
-    let half_w = ((field_w - half_gap) * 0.5).max(1.0);
-    let bottom_y = my + mh - 27.0;
+    let gap = 4.0;
+    let half_w = ((field_w - gap) * 0.5).max(1.0);
+    let third_w = ((field_w - gap * 2.0) / 3.0).floor().max(1.0);
+    let bottom_y = my + mh - 23.0;
+    let target_w = ((field_w - gap * 8.0) / 9.0).floor().max(8.0);
+    let target_buttons = (0..9)
+        .map(|i| {
+            [
+                field_x + i as f32 * (target_w + gap),
+                my + 78.0,
+                target_w,
+                20.0,
+            ]
+        })
+        .collect();
     QuickFormRects {
         modal: [mx, my, mw, mh],
-        name: [field_x, my + 30.0, field_w, 20.0],
-        item: [field_x, my + 56.0, field_w, 20.0],
-        slot_minus: [field_x, my + 82.0, 58.0, 20.0],
-        slot_plus: [field_x + field_w - 58.0, my + 82.0, 58.0, 20.0],
-        auto_close: [field_x, my + 108.0, half_w, 20.0],
-        enabled: [field_x + half_w + half_gap, my + 108.0, half_w, 20.0],
-        save: [field_x, bottom_y, half_w, 20.0],
-        cancel: [field_x + half_w + half_gap, bottom_y, half_w, 20.0],
+        name: [field_x, my + 19.0, field_w, 19.0],
+        mode_item: [field_x, my + 41.0, half_w, 18.0],
+        mode_slots: [field_x + half_w + gap, my + 41.0, half_w, 18.0],
+        item: [field_x, my + 62.0, field_w, 18.0],
+        sources: [field_x, my + 62.0, field_w, 18.0],
+        slot_minus: [field_x, my + 83.0, 52.0, 20.0],
+        slot_plus: [field_x + field_w - 52.0, my + 83.0, 52.0, 20.0],
+        target_buttons,
+        auto_close: [field_x, my + 107.0, half_w, 18.0],
+        enabled: [field_x + half_w + gap, my + 107.0, half_w, 18.0],
+        save: [field_x, bottom_y, third_w, 18.0],
+        cancel: [field_x + third_w + gap, bottom_y, third_w, 18.0],
+        look: [field_x + (third_w + gap) * 2.0, bottom_y, third_w, 18.0],
     }
+}
+
+/// Short name of an inventory slot for the pairing lines.
+fn slot_short_name(slot: u16) -> String {
+    match slot {
+        0..=8 => lang::tr("a3.quick_controls.short_hotbar", &[&(slot + 1)]),
+        9..=35 => lang::tr("a3.quick_controls.short_main", &[&(slot - 8)]),
+        500 => lang::tr("a3.quick_controls.short_helmet", &[]),
+        501 => lang::tr("a3.quick_controls.short_chest", &[]),
+        502 => lang::tr("a3.quick_controls.short_legs", &[]),
+        503 => lang::tr("a3.quick_controls.short_boots", &[]),
+        504 => lang::tr("a3.quick_controls.short_offhand", &[]),
+        _ => slot.to_string(),
+    }
+}
+
+fn slot_pair_summary(sources: &[u16], targets: &[u8]) -> String {
+    let count = sources.len().min(targets.len());
+    (0..count)
+        .map(|i| format!("{}>H{}", slot_short_name(sources[i]), targets[i] + 1))
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -477,6 +633,8 @@ impl crate::game::ClientGame<'_> {
         ui.editing = None;
         ui.editing_index = None;
         ui.selecting_item = false;
+        ui.selecting_slots = false;
+        ui.look_open = false;
         ui.name_focused = false;
         ui.status.clear();
         ui.keyboard_request = false;
@@ -535,17 +693,21 @@ impl crate::game::ClientGame<'_> {
             let Some(button) = ui.buttons.get(*index) else {
                 continue;
             };
-            let label = quick_controls_fit_label(atlas, &button.name, rect[2] - 6.0);
-            ui::button(
+            let mut look = button.look;
+            look.sanitize();
+            let mut lr = *rect;
+            lr[2] = look.width.clamp(36.0, rect[2].max(36.0)).min(rect[2]);
+            lr[3] = look.height.clamp(13.0, rect[3].max(13.0)).min(rect[3]);
+            lr[0] = rect[0] + (rect[2] - lr[2]) * 0.5;
+            lr[1] = rect[1] + (rect[3] - lr[3]) * 0.5;
+            draw_quick_button(
                 batch,
                 atlas,
-                rect[0],
-                rect[1],
-                rect[2],
-                rect[3],
-                &Text::literal(label),
-                true,
+                lr,
+                &button.name,
+                look,
                 inside(cursor, *rect),
+                false,
             );
         }
         if let Some(rect) = top.more {
@@ -607,6 +769,67 @@ impl crate::game::ClientGame<'_> {
             );
             return;
         }
+        if ui.selecting_slots {
+            let bw = (w - 20.0).clamp(180.0, 330.0);
+            let bx = ((w - bw) * 0.5).floor();
+            let by = (oy + 4.0).max(4.0);
+            batch.fill(atlas, bx, by, bw, 30.0, rgba(70, 78, 96, 235));
+            batch.fill(
+                atlas,
+                bx + 1.0,
+                by + 1.0,
+                bw - 2.0,
+                28.0,
+                rgba(16, 18, 24, 245),
+            );
+            let line1 = quick_controls_fit_label(
+                atlas,
+                &lang::tr("a3.quick_controls.pick_slots_hint", &[]),
+                bw - 10.0,
+            );
+            let line2 = quick_controls_fit_label(
+                atlas,
+                &lang::tr("a3.quick_controls.pick_cancel", &[]),
+                bw - 10.0,
+            );
+            batch.text(
+                atlas,
+                &line1,
+                bx + 5.0,
+                by + 5.0,
+                rgba(240, 242, 248, 255),
+                false,
+            );
+            batch.text(
+                atlas,
+                &line2,
+                bx + 5.0,
+                by + 16.0,
+                rgba(184, 192, 208, 255),
+                false,
+            );
+            return;
+        }
+        if ui.look_open {
+            if let Some(draft) = &ui.editing {
+                let look_layout = look_editor_layout(w, h);
+                let name = if draft.name.trim().is_empty() {
+                    lang::tr("a3.quick_controls.name_hint", &[])
+                } else {
+                    draft.name.clone()
+                };
+                draw_look_editor(
+                    batch,
+                    atlas,
+                    &look_layout,
+                    draft.look,
+                    &lang::tr("a3.quick_controls.look_title", &[]),
+                    &name,
+                    cursor,
+                );
+            }
+            return;
+        }
         if let Some(draft) = &ui.editing {
             let rects = quick_controls_form_rects(w, h);
             batch.fill(
@@ -635,7 +858,7 @@ impl crate::game::ClientGame<'_> {
                 atlas,
                 &title,
                 rects.modal[0] + 8.0,
-                rects.modal[1] + 8.0,
+                rects.modal[1] + 5.0,
                 rgba(240, 242, 248, 255),
                 false,
             );
@@ -662,66 +885,202 @@ impl crate::game::ClientGame<'_> {
                 atlas,
                 &name_text,
                 rects.name[0] + 4.0,
-                rects.name[1] + 6.0,
+                rects.name[1] + 5.0,
                 rgba(240, 242, 248, 255),
                 false,
             );
-            let item_label = format!(
+            let mode_item = format!(
                 "{}: {}",
-                lang::tr("a3.quick_controls.item", &[]),
-                self.quick_control_item_label(&draft.item)
-            );
-            let item_label = quick_controls_fit_label(atlas, &item_label, rects.item[2] - 8.0);
-            ui::button(
-                batch,
-                atlas,
-                rects.item[0],
-                rects.item[1],
-                rects.item[2],
-                rects.item[3],
-                &Text::literal(item_label),
-                true,
-                inside(cursor, rects.item),
+                lang::tr("a3.quick_controls.mode", &[]),
+                lang::tr("a3.quick_controls.mode_item", &[])
             );
             ui::button(
                 batch,
                 atlas,
-                rects.slot_minus[0],
-                rects.slot_minus[1],
-                rects.slot_minus[2],
-                rects.slot_minus[3],
-                &Text::literal("-"),
+                rects.mode_item[0],
+                rects.mode_item[1],
+                rects.mode_item[2],
+                rects.mode_item[3],
+                &Text::literal(quick_controls_fit_label(
+                    atlas,
+                    &mode_item,
+                    rects.mode_item[2] - 4.0,
+                )),
                 true,
-                inside(cursor, rects.slot_minus),
+                draft.mode == MODE_ITEM || inside(cursor, rects.mode_item),
             );
-            let slot_label = format!(
+            let mode_slots = format!(
                 "{}: {}",
-                lang::tr("a3.quick_controls.slot", &[]),
-                draft.hotbar_slot + 1
-            );
-            let slot_x = rects.slot_minus[0] + rects.slot_minus[2] + 2.0;
-            let slot_w = (rects.slot_plus[0] - slot_x - 2.0).max(10.0);
-            let slot_shown = quick_controls_fit_label(atlas, &slot_label, slot_w);
-            let tw = atlas.font.width_text(&Text::literal(slot_shown.as_str()));
-            batch.text(
-                atlas,
-                &slot_shown,
-                slot_x + (slot_w - tw) * 0.5,
-                rects.slot_minus[1] + 6.0,
-                rgba(240, 242, 248, 255),
-                false,
+                lang::tr("a3.quick_controls.mode", &[]),
+                lang::tr("a3.quick_controls.mode_slots", &[])
             );
             ui::button(
                 batch,
                 atlas,
-                rects.slot_plus[0],
-                rects.slot_plus[1],
-                rects.slot_plus[2],
-                rects.slot_plus[3],
-                &Text::literal("+"),
+                rects.mode_slots[0],
+                rects.mode_slots[1],
+                rects.mode_slots[2],
+                rects.mode_slots[3],
+                &Text::literal(quick_controls_fit_label(
+                    atlas,
+                    &mode_slots,
+                    rects.mode_slots[2] - 4.0,
+                )),
                 true,
-                inside(cursor, rects.slot_plus),
+                draft.mode == MODE_SLOTS || inside(cursor, rects.mode_slots),
             );
+            if draft.mode == MODE_SLOTS {
+                let sources_label = format!(
+                    "{}: {} ({})",
+                    lang::tr("a3.quick_controls.sources", &[]),
+                    draft.sources.len(),
+                    lang::tr("a3.quick_controls.tap_to_pick", &[])
+                );
+                ui::button(
+                    batch,
+                    atlas,
+                    rects.sources[0],
+                    rects.sources[1],
+                    rects.sources[2],
+                    rects.sources[3],
+                    &Text::literal(quick_controls_fit_label(
+                        atlas,
+                        &sources_label,
+                        rects.sources[2] - 6.0,
+                    )),
+                    true,
+                    inside(cursor, rects.sources),
+                );
+                for (idx, rect) in rects.target_buttons.iter().enumerate() {
+                    let selected = draft.targets.contains(&(idx as u8));
+                    ui::button(
+                        batch,
+                        atlas,
+                        rect[0],
+                        rect[1],
+                        rect[2],
+                        rect[3],
+                        &Text::literal(format!("{}", idx + 1)),
+                        true,
+                        selected || inside(cursor, *rect),
+                    );
+                }
+                let pair1 = format!(
+                    "{}: {}  {}: {}",
+                    lang::tr("a3.quick_controls.sources", &[]),
+                    draft.sources.len(),
+                    lang::tr("a3.quick_controls.destinations", &[]),
+                    draft.targets.len()
+                );
+                let pair1 = quick_controls_fit_label(atlas, &pair1, rects.modal[2] - 16.0);
+                let tint =
+                    if draft.sources.len() == draft.targets.len() && !draft.sources.is_empty() {
+                        rgba(150, 220, 160, 255)
+                    } else {
+                        rgba(240, 190, 100, 255)
+                    };
+                batch.text(
+                    atlas,
+                    &pair1,
+                    rects.modal[0] + 8.0,
+                    rects.modal[1] + 129.0,
+                    tint,
+                    false,
+                );
+                if !ui.status.is_empty() {
+                    let status = quick_controls_fit_label(atlas, &ui.status, rects.modal[2] - 16.0);
+                    batch.text(
+                        atlas,
+                        &status,
+                        rects.modal[0] + 8.0,
+                        rects.modal[1] + 141.0,
+                        rgba(240, 190, 100, 255),
+                        false,
+                    );
+                } else {
+                    let pairs = quick_controls_fit_label(
+                        atlas,
+                        &slot_pair_summary(&draft.sources, &draft.targets),
+                        rects.modal[2] - 16.0,
+                    );
+                    batch.text(
+                        atlas,
+                        &pairs,
+                        rects.modal[0] + 8.0,
+                        rects.modal[1] + 141.0,
+                        rgba(184, 192, 208, 255),
+                        false,
+                    );
+                }
+            } else {
+                let item_label = format!(
+                    "{}: {}",
+                    lang::tr("a3.quick_controls.item", &[]),
+                    self.quick_control_item_label(&draft.item)
+                );
+                let item_label = quick_controls_fit_label(atlas, &item_label, rects.item[2] - 8.0);
+                ui::button(
+                    batch,
+                    atlas,
+                    rects.item[0],
+                    rects.item[1],
+                    rects.item[2],
+                    rects.item[3],
+                    &Text::literal(item_label),
+                    true,
+                    inside(cursor, rects.item),
+                );
+                ui::button(
+                    batch,
+                    atlas,
+                    rects.slot_minus[0],
+                    rects.slot_minus[1],
+                    rects.slot_minus[2],
+                    rects.slot_minus[3],
+                    &Text::literal("-"),
+                    true,
+                    inside(cursor, rects.slot_minus),
+                );
+                let slot_label = format!(
+                    "{}: {}",
+                    lang::tr("a3.quick_controls.slot", &[]),
+                    draft.hotbar_slot + 1
+                );
+                let slot_x = rects.slot_minus[0] + rects.slot_minus[2] + 2.0;
+                let slot_w = (rects.slot_plus[0] - slot_x - 2.0).max(10.0);
+                let slot_shown = quick_controls_fit_label(atlas, &slot_label, slot_w);
+                let tw = atlas.font.width_text(&Text::literal(slot_shown.as_str()));
+                batch.text(
+                    atlas,
+                    &slot_shown,
+                    slot_x + (slot_w - tw) * 0.5,
+                    rects.slot_minus[1] + 6.0,
+                    rgba(240, 242, 248, 255),
+                    false,
+                );
+                ui::button(
+                    batch,
+                    atlas,
+                    rects.slot_plus[0],
+                    rects.slot_plus[1],
+                    rects.slot_plus[2],
+                    rects.slot_plus[3],
+                    &Text::literal("+"),
+                    true,
+                    inside(cursor, rects.slot_plus),
+                );
+                if !ui.status.is_empty() {
+                    let status = quick_controls_fit_label(atlas, &ui.status, rects.modal[2] - 16.0);
+                    batch.text(
+                        atlas,
+                        &status,
+                        rects.modal[0] + 8.0,
+                        rects.modal[1] + 132.0,
+                        rgba(240, 190, 100, 255),
+                        false,
+                    );
+                }
+            }
             let auto_label = format!(
                 "{}: {}",
                 lang::tr("a3.quick_controls.auto_close", &[]),
@@ -731,8 +1090,6 @@ impl crate::game::ClientGame<'_> {
                     lang::tr("a3.quick_controls.off", &[])
                 }
             );
-            let auto_label =
-                quick_controls_fit_label(atlas, &auto_label, rects.auto_close[2] - 6.0);
             ui::button(
                 batch,
                 atlas,
@@ -740,7 +1097,11 @@ impl crate::game::ClientGame<'_> {
                 rects.auto_close[1],
                 rects.auto_close[2],
                 rects.auto_close[3],
-                &Text::literal(auto_label),
+                &Text::literal(quick_controls_fit_label(
+                    atlas,
+                    &auto_label,
+                    rects.auto_close[2] - 6.0,
+                )),
                 true,
                 inside(cursor, rects.auto_close),
             );
@@ -753,8 +1114,6 @@ impl crate::game::ClientGame<'_> {
                     lang::tr("a3.quick_controls.off", &[])
                 }
             );
-            let enabled_label =
-                quick_controls_fit_label(atlas, &enabled_label, rects.enabled[2] - 6.0);
             ui::button(
                 batch,
                 atlas,
@@ -762,43 +1121,31 @@ impl crate::game::ClientGame<'_> {
                 rects.enabled[1],
                 rects.enabled[2],
                 rects.enabled[3],
-                &Text::literal(enabled_label),
+                &Text::literal(quick_controls_fit_label(
+                    atlas,
+                    &enabled_label,
+                    rects.enabled[2] - 6.0,
+                )),
                 true,
                 inside(cursor, rects.enabled),
             );
-            if !ui.status.is_empty() {
-                let status = quick_controls_fit_label(atlas, &ui.status, rects.modal[2] - 16.0);
-                batch.text(
+            for (rect, key, action) in [
+                (rects.save, "a3.quick_controls.save", 0u8),
+                (rects.cancel, "a3.quick_controls.cancel", 1),
+                (rects.look, "a3.quick_controls.look", 2),
+            ] {
+                ui::button(
+                    batch,
                     atlas,
-                    &status,
-                    rects.modal[0] + 8.0,
-                    rects.modal[1] + 134.0,
-                    rgba(240, 190, 100, 255),
-                    false,
+                    rect[0],
+                    rect[1],
+                    rect[2],
+                    rect[3],
+                    &Text::translate(key, &[]),
+                    true,
+                    inside(cursor, rect) || (action == 2 && ui.look_open),
                 );
             }
-            ui::button(
-                batch,
-                atlas,
-                rects.save[0],
-                rects.save[1],
-                rects.save[2],
-                rects.save[3],
-                &Text::translate("a3.quick_controls.save", &[]),
-                true,
-                inside(cursor, rects.save),
-            );
-            ui::button(
-                batch,
-                atlas,
-                rects.cancel[0],
-                rects.cancel[1],
-                rects.cancel[2],
-                rects.cancel[3],
-                &Text::translate("a3.quick_controls.cancel", &[]),
-                true,
-                inside(cursor, rects.cancel),
-            );
             return;
         }
         let layout = quick_controls_list_layout(w, h, &ui.buttons, ui.list_page);
@@ -985,6 +1332,53 @@ impl crate::game::ClientGame<'_> {
             ui.selecting_item = false;
             return true;
         }
+        if self.client.inventory_quick_controls.selecting_slots {
+            let (slot, _) = self.target_at(batch);
+            let mut changed = false;
+            let ui = &mut self.client.inventory_quick_controls;
+            if let Some(draft) = ui.editing.as_mut() {
+                if let Some(slot) = slot.filter(|s| valid_source_slot(*s as u16)) {
+                    let slot = slot as u16;
+                    if let Some(pos) = draft.sources.iter().position(|&s| s == slot) {
+                        draft.sources.remove(pos);
+                        changed = true;
+                    } else if draft.sources.len() < 9 {
+                        draft.sources.push(slot);
+                        changed = true;
+                    } else {
+                        ui.status = lang::tr("a3.quick_controls.error_pairs", &[]);
+                    }
+                } else {
+                    ui.selecting_slots = false;
+                }
+            } else {
+                ui.selecting_slots = false;
+            }
+            if changed {
+                ui.status.clear();
+            }
+            return true;
+        }
+        if self.client.inventory_quick_controls.look_open {
+            let layout = look_editor_layout(w, h);
+            if let Some(action) = look_editor_click(&layout, cursor) {
+                let mut draft = self
+                    .client
+                    .inventory_quick_controls
+                    .editing
+                    .clone()
+                    .map(|d| d.look)
+                    .unwrap_or_default();
+                apply_look_action(&mut draft, action);
+                if let Some(editing) = self.client.inventory_quick_controls.editing.as_mut() {
+                    editing.look = draft;
+                }
+                if matches!(action, LookAction::Save | LookAction::Cancel) {
+                    self.client.inventory_quick_controls.look_open = false;
+                }
+            }
+            return true;
+        }
         if self.client.inventory_quick_controls.editing.is_some() {
             let rects = quick_controls_form_rects(w, h);
             if !inside(cursor, rects.modal) {
@@ -995,8 +1389,38 @@ impl crate::game::ClientGame<'_> {
                 ui.name_focused = true;
                 ui.keyboard_request = true;
                 ui.status.clear();
+            } else if inside(cursor, rects.mode_item) || inside(cursor, rects.mode_slots) {
+                if let Some(draft) = self.client.inventory_quick_controls.editing.as_mut() {
+                    draft.mode = if inside(cursor, rects.mode_slots) {
+                        MODE_SLOTS
+                    } else {
+                        MODE_ITEM
+                    };
+                }
+                let ui = &mut self.client.inventory_quick_controls;
+                ui.name_focused = false;
+                ui.keyboard_request = false;
+                ui.selecting_item = false;
+                ui.selecting_slots = false;
+                ui.status.clear();
             } else if inside(cursor, rects.item) {
-                self.client.inventory_quick_controls.item_picker_requested();
+                if self
+                    .client
+                    .inventory_quick_controls
+                    .editing
+                    .as_ref()
+                    .is_some_and(|d| d.mode == MODE_ITEM)
+                {
+                    self.client.inventory_quick_controls.item_picker_requested();
+                }
+            } else if inside(cursor, rects.sources) {
+                let ui = &mut self.client.inventory_quick_controls;
+                if ui.editing.as_ref().is_some_and(|d| d.mode == MODE_SLOTS) {
+                    ui.selecting_slots = true;
+                    ui.name_focused = false;
+                    ui.keyboard_request = false;
+                    ui.status.clear();
+                }
             } else if inside(cursor, rects.slot_minus) {
                 if let Some(draft) = self.client.inventory_quick_controls.editing.as_mut() {
                     draft.hotbar_slot = if draft.hotbar_slot == 0 {
@@ -1011,6 +1435,22 @@ impl crate::game::ClientGame<'_> {
                     draft.hotbar_slot = (draft.hotbar_slot + 1) % 9;
                 }
                 self.client.inventory_quick_controls.name_focused = false;
+            } else if let Some(index) = rects.target_buttons.iter().position(|r| inside(cursor, *r))
+            {
+                if let Some(draft) = self.client.inventory_quick_controls.editing.as_mut()
+                    && draft.mode == MODE_SLOTS
+                {
+                    let target = index as u8;
+                    if let Some(pos) = draft.targets.iter().position(|&t| t == target) {
+                        draft.targets.remove(pos);
+                    } else if draft.targets.len() < 9 {
+                        draft.targets.push(target);
+                    }
+                    draft.hotbar_slot = draft.targets.first().copied().unwrap_or(0);
+                }
+                let ui = &mut self.client.inventory_quick_controls;
+                ui.name_focused = false;
+                ui.status.clear();
             } else if inside(cursor, rects.auto_close) {
                 if let Some(draft) = self.client.inventory_quick_controls.editing.as_mut() {
                     draft.auto_close = !draft.auto_close;
@@ -1021,6 +1461,13 @@ impl crate::game::ClientGame<'_> {
                     draft.enabled = !draft.enabled;
                 }
                 self.client.inventory_quick_controls.name_focused = false;
+            } else if inside(cursor, rects.look) {
+                let ui = &mut self.client.inventory_quick_controls;
+                ui.look_open = true;
+                ui.name_focused = false;
+                ui.keyboard_request = false;
+                ui.selecting_item = false;
+                ui.selecting_slots = false;
             } else if inside(cursor, rects.save) {
                 self.quick_controls_save_form();
             } else if inside(cursor, rects.cancel) {
@@ -1029,6 +1476,9 @@ impl crate::game::ClientGame<'_> {
                 ui.editing_index = None;
                 ui.name_focused = false;
                 ui.keyboard_request = false;
+                ui.look_open = false;
+                ui.selecting_item = false;
+                ui.selecting_slots = false;
                 ui.status.clear();
             }
             return true;
@@ -1205,6 +1655,9 @@ impl crate::game::ClientGame<'_> {
         if !button.enabled {
             return false;
         }
+        if button.mode == MODE_SLOTS {
+            return self.activate_inventory_quick_slots(&button);
+        }
         let destination = usize::from(button.hotbar_slot);
         let item = button.item.trim();
         if item.is_empty() || destination >= 9 || self.common.inventory.len() < 36 {
@@ -1239,6 +1692,79 @@ impl crate::game::ClientGame<'_> {
                 .set_overlay(Text::translate("a3.quick_controls.failed", &[]), false);
         }
         handled
+    }
+
+    /// Slot-based activation: each selected source location's current stack goes
+    /// to its paired hotbar destination, in selection order, using the open menu's
+    /// normal SWAP action. An occupied destination swaps, so no item is lost.
+    fn activate_inventory_quick_slots(&mut self, button: &InventoryQuickControl) -> bool {
+        if button.sources.is_empty() || button.sources.len() != button.targets.len() {
+            self.client
+                .titles
+                .set_overlay(Text::translate("a3.quick_controls.invalid", &[]), false);
+            return false;
+        }
+        let mut seen_sources = std::collections::BTreeSet::new();
+        let mut seen_targets = std::collections::BTreeSet::new();
+        if button
+            .sources
+            .iter()
+            .any(|s| !valid_source_slot(*s) || !seen_sources.insert(*s))
+            || button
+                .targets
+                .iter()
+                .any(|t| *t > 8 || !seen_targets.insert(*t))
+        {
+            self.client
+                .titles
+                .set_overlay(Text::translate("a3.quick_controls.invalid", &[]), false);
+            return false;
+        }
+        let mut handled_any = false;
+        let mut empty = false;
+        let mut failed = false;
+        let pairs: Vec<(u16, u8)> = button
+            .sources
+            .iter()
+            .copied()
+            .zip(button.targets.iter().copied())
+            .collect();
+        for (source, destination) in pairs {
+            let source = source as usize;
+            let destination = usize::from(destination);
+            if source == destination {
+                handled_any = true;
+                continue;
+            }
+            if self.slot_view(source).is_none() {
+                empty = true;
+                continue;
+            }
+            if self.common.carried.is_some() {
+                failed = true;
+                break;
+            }
+            if self.click_open_inventory(Some(source), destination as i32, Input::Swap) {
+                handled_any = true;
+            } else {
+                failed = true;
+            }
+        }
+        if empty {
+            self.client.titles.set_overlay(
+                Text::translate("a3.quick_controls.empty_source", &[]),
+                false,
+            );
+        } else if failed || !handled_any {
+            self.client
+                .titles
+                .set_overlay(Text::translate("a3.quick_controls.failed", &[]), false);
+        }
+        let complete = handled_any && !empty && !failed;
+        if complete && button.auto_close {
+            self.close_inventory_key();
+        }
+        complete
     }
 
     pub(in crate::game) fn quick_controls_type(&mut self, text: &str) {
@@ -1279,6 +1805,18 @@ impl crate::game::ClientGame<'_> {
             }
             return true;
         }
+        if self.client.inventory_quick_controls.selecting_slots {
+            if key == KeyCode::Escape {
+                self.client.inventory_quick_controls.selecting_slots = false;
+            }
+            return true;
+        }
+        if self.client.inventory_quick_controls.look_open {
+            if key == KeyCode::Escape {
+                self.client.inventory_quick_controls.look_open = false;
+            }
+            return true;
+        }
         if self.client.inventory_quick_controls.editing.is_some() {
             match key {
                 KeyCode::Escape => {
@@ -1286,6 +1824,8 @@ impl crate::game::ClientGame<'_> {
                     ui.editing = None;
                     ui.editing_index = None;
                     ui.selecting_item = false;
+                    ui.selecting_slots = false;
+                    ui.look_open = false;
                     ui.name_focused = false;
                     ui.keyboard_request = false;
                     ui.status.clear();
@@ -1366,6 +1906,10 @@ mod tests {
             hotbar_slot: slot,
             auto_close: false,
             enabled,
+            mode: MODE_ITEM,
+            sources: Vec::new(),
+            targets: Vec::new(),
+            look: QuickLook::default(),
         }
     }
 
@@ -1456,6 +2000,74 @@ mod tests {
         assert!(saved.enabled);
         draft.hotbar_slot = 9;
         assert!(draft.validate().is_err());
+    }
+
+    #[test]
+    fn slot_mode_requires_matching_one_to_one_pairs_and_accepts_offhand() {
+        let mut draft = QuickControlDraft::new_empty();
+        draft.name = "Gear".into();
+        draft.mode = MODE_SLOTS;
+        // No sources yet.
+        assert!(draft.validate().is_err());
+        draft.sources = vec![9, 20, 504];
+        // Three sources, two destinations: the counts must match.
+        draft.targets = vec![2, 4];
+        assert!(draft.validate().is_err());
+        draft.targets = vec![2, 4, 8];
+        let saved = draft.validate().unwrap();
+        assert_eq!(saved.mode, MODE_SLOTS);
+        assert_eq!(saved.sources, vec![9, 20, 504]);
+        assert_eq!(saved.targets, vec![2, 4, 8]);
+        assert!(saved.item.is_empty());
+        // Duplicate source or destination is refused.
+        draft.sources = vec![9, 9];
+        draft.targets = vec![0, 1];
+        assert!(draft.validate().is_err());
+        draft.sources = vec![9, 10];
+        draft.targets = vec![1, 1];
+        assert!(draft.validate().is_err());
+        // Armor and offhand are valid sources; unknown slots are not.
+        draft.sources = vec![500, 504];
+        draft.targets = vec![0, 8];
+        assert!(draft.validate().is_ok());
+        draft.sources = vec![200, 504];
+        assert!(draft.validate().is_err());
+    }
+
+    #[test]
+    fn slot_mode_round_trips_through_file_and_rejects_empty_pairs() {
+        let raw = br#"{"buttons":[
+            {"name":"Gear","mode":1,"sources":[9,504],"targets":[0,8],"look":{"style":0,"width":90}},
+            {"name":"Bad","mode":1,"sources":[9],"targets":[0,1]},
+            {"name":"Empty","mode":1,"sources":[],"targets":[]}
+        ]}"#;
+        let buttons = parse_quick_controls(raw);
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[0].mode, MODE_SLOTS);
+        assert_eq!(buttons[0].sources, vec![9, 504]);
+        assert_eq!(buttons[0].targets, vec![0, 8]);
+        // Mismatched extra destination is trimmed to the source count.
+        assert_eq!(buttons[1].sources, vec![9]);
+        assert_eq!(buttons[1].targets, vec![0]);
+        assert_eq!(buttons[0].look.style, 0);
+    }
+
+    #[test]
+    fn item_and_slot_modes_have_independent_looks_and_labels() {
+        let mut a = button("Bread", "minecraft:bread", 0, true);
+        a.look.style = 0;
+        let mut b = button("Gear", "", 0, true);
+        b.mode = MODE_SLOTS;
+        b.sources = vec![9, 504];
+        b.targets = vec![2, 4];
+        b.look.style = 1;
+        b.look.width = 70.0;
+        assert_eq!(a.look.style, 0);
+        assert_eq!(b.look.style, 1);
+        assert_eq!(b.look.width, 70.0);
+        assert_eq!(a.look.width, QuickLook::default().width);
+        assert!(slot_pair_summary(&b.sources, &b.targets).contains("H3"));
+        assert!(slot_pair_summary(&b.sources, &b.targets).contains("H5"));
     }
 
     #[test]

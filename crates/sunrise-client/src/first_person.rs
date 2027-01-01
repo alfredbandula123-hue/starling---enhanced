@@ -79,11 +79,16 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
                 Mat4::from_translation(Vec3::new(0.0, ((time / 4.0 * pi).mcos() * 0.1).abs(), 0.0));
         }
         let jiggle = 1.0 - sunrise_core::jmath::pow(f64::from(fraction), 27.0) as f32;
-        eat *= Mat4::from_translation(Vec3::new(jiggle * 0.6 * invert, jiggle * -0.5, 0.0));
+        // Eat pose jiggle, but keep the food centered in the first-person view:
+        // the base hand offset (`invert * 0.56`) is cancelled for this pose only,
+        // and the sideways lift of the eat is halved. Other poses keep their
+        // vanilla hand offsets.
+        let centered = Mat4::from_translation(Vec3::new(-invert * 0.56, 0.0, 0.0));
+        eat *= Mat4::from_translation(Vec3::new(jiggle * 0.3 * invert, jiggle * -0.5, 0.0));
         eat *= Mat4::from_rotation_y((invert * jiggle * 90.0).to_radians());
         eat *= Mat4::from_rotation_x((jiggle * 10.0).to_radians());
         eat *= Mat4::from_rotation_z((invert * jiggle * 30.0).to_radians());
-        return eat * m;
+        return eat * centered * m;
     }
     if matches!(pose, ItemPose::Using) {
         return m;
@@ -833,6 +838,33 @@ mod item_pose_tests {
 #[cfg(test)]
 mod continuous_use_tests {
     use super::*;
+    #[test]
+    fn eating_pose_is_horizontally_centered_in_both_hands() {
+        for left in [false, true] {
+            // At the end of the use the jiggle is zero: the eating pose must
+            // then sit horizontally at the centre of the view, not offset to
+            // the hand's side.
+            let done = item_pose(
+                left,
+                0.0,
+                0.0,
+                ItemPose::Eat {
+                    remaining: 32.0,
+                    duration: 32.0,
+                    partial: 0.0,
+                },
+            );
+            assert!(
+                done.w_axis.x.abs() < 1e-4,
+                "eating pose x offset for left={left}: {}",
+                done.w_axis.x
+            );
+            // Vanilla swing and bow poses still carry their hand offset.
+            let swing = item_pose(left, 0.0, 0.0, ItemPose::Swing);
+            assert!(swing.w_axis.x.abs() > 0.1);
+        }
+    }
+
     #[test]
     fn eating_and_throwing_have_use_poses_not_attack_poses() {
         let swing = item_pose(false, 0.0, 0.3, ItemPose::Swing);

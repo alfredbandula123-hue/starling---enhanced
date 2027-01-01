@@ -34,7 +34,11 @@ const SLIDE: Duration = Duration::from_millis(150);
 /// How far from a slot's middle a finger still means it: half its 18-pixel cell and 2 beyond.
 const REACH: f32 = 11.0;
 /// Degrees the player turns for each GUI pixel a finger drags across it.
-const TURN: f32 = 2.5;
+/// Slower than 2.5 so small finger movements are not jumpy on a phone.
+const TURN: f32 = 1.6;
+/// Largest turn one movement event may add, in degrees, so a jump in touch
+/// coordinates never snaps the model around.
+const TURN_STEP_MAX: f32 = 14.0;
 
 #[derive(Default)]
 pub(super) struct SlotTouch {
@@ -49,6 +53,9 @@ pub(super) struct SlotTouch {
     spread: Option<Spread>,
     /// How far the player was turned, in degrees.
     spin: f32,
+    /// This screen was open on the previous frame: the first frame of a newly
+    /// opened inventory resets the preview to its centered starting orientation.
+    active: bool,
 }
 
 struct Slide {
@@ -199,8 +206,13 @@ impl crate::game::ClientGame<'_> {
         {
             let scale = f64::from(self.touch_gui_batch().scale);
             // A rightward drag lowers the yaw (`mob_preview` adds the spin to the body's yaw), so
-            // the model's front follows the finger, as the cursor turns it on desktop.
-            self.client.touch.slots.spin -= ((t.location.x - last) / scale) as f32 * TURN;
+            // the model's front follows the finger, as the cursor turns it on desktop. Clamp each
+            // step so a coordinate jump does not snap the model, and ignore tiny jitter.
+            let dx = ((t.location.x - last) / scale) as f32;
+            if dx.abs() >= 0.25 {
+                let step = (-dx * TURN).clamp(-TURN_STEP_MAX, TURN_STEP_MAX);
+                self.client.touch.slots.spin += step;
+            }
             self.client.touch.slots.turning = match t.phase {
                 TouchPhase::Ended | TouchPhase::Cancelled => None,
                 _ => Some((finger, t.location.x)),
@@ -340,6 +352,11 @@ impl crate::game::ClientGame<'_> {
         if !self.slot_touch_screen() {
             self.client.touch.slots = SlotTouch::default();
             return;
+        }
+        if !self.client.touch.slots.active {
+            self.client.touch.slots.active = true;
+            self.client.touch.slots.spin = 0.0;
+            self.client.touch.slots.turning = None;
         }
         let Some(down) = &self.client.touch.slots.down else {
             return;

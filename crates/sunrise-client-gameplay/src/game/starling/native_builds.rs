@@ -894,6 +894,11 @@ fn compile_from_store(
             Err(why) => left_out.push(why),
         }
     }
+    // Keep libraries that already worked for mods this compile left out (or
+    // that have another job after a package change): a failed recompile must
+    // not remove them. A mod the new compile covered uses its new library.
+    let wanted_all: BTreeSet<String> = wanted.iter().map(|(_, w)| w.id.clone()).collect();
+    preserve_working_libraries(&mut libraries, &wanted_all);
     if libraries.is_empty() {
         return Err(left_out.join("\n"));
     }
@@ -934,6 +939,88 @@ fn compile_from_store(
     Ok(FromStore::Built)
 }
 
+/// Libraries already in the folder the game opens (`native-libs`) that still
+/// belong to the mods on now and are not covered by `have`. A recompile or a
+/// mod switch rebuilds that folder; without this, a mod whose new compile
+/// failed (or whose cache entry has another job after its package changed)
+/// lost the working library it already had on the phone.
+fn preserved_from_current(
+    wanted: &BTreeSet<String>,
+    own: &str,
+    have: &[store::Library],
+) -> Vec<store::Library> {
+    let folder = native_libs();
+    let Ok(record) = std::fs::read_to_string(folder.join(store::RECORD)) else {
+        return Vec::new();
+    };
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(&record) else {
+        return Vec::new();
+    };
+    let cache = dir().join(STORE_LIBS);
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+    for library in have {
+        for id in library.held() {
+            covered.insert(id.to_owned());
+        }
+    }
+    let mut kept: Vec<store::Library> = Vec::new();
+    for row in record["libraries"].as_array().into_iter().flatten() {
+        let Some(file) = row["file"].as_str() else {
+            continue;
+        };
+        let Some(sha) = row["sha256"].as_str() else {
+            continue;
+        };
+        // The downloaded copy in the cache must exist: the compile loop and
+        // put_native_libs take preserved libraries from there too.
+        if !cache.join(file).is_file() {
+            continue;
+        }
+        let mut found = None;
+        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+            let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Ok(library) = serde_json::from_str::<store::Library>(&text) else {
+                continue;
+            };
+            if library.library == file && library.sha256 == sha {
+                found = Some(library);
+                break;
+            }
+        }
+        let Some(library) = found else {
+            continue;
+        };
+        if !library.is_for(own) {
+            continue;
+        }
+        let held = library.held();
+        if held.is_empty()
+            || held.iter().any(|id| !wanted.contains(*id))
+            || held.iter().any(|id| covered.contains(*id))
+        {
+            continue;
+        }
+        for id in held {
+            covered.insert(id.to_owned());
+        }
+        kept.push(library);
+    }
+    kept
+}
+
+/// Compiled mod libraries kept for the mods on that the new set does not
+/// cover. Used after a store compile that left some mods out, so a failed
+/// recompile does not remove a library that worked before.
+fn preserve_working_libraries(libraries: &mut Vec<store::Library>, wanted: &BTreeSet<String>) {
+    let Some(own) = own_build() else {
+        return;
+    };
+    let kept = preserved_from_current(wanted, own, libraries);
+    libraries.extend(kept);
+}
+
 /// [`NATIVE_LIBS`] made again with `libraries` (each in [`STORE_LIBS`]) and the packages of the
 /// mods `wanted` (each `.smod` unpacked), whole or not at all: made beside it, then put in its
 /// place. The game opens it at its next start; one that runs now keeps the libraries it opened.
@@ -953,9 +1040,17 @@ fn put_native_libs(
     let mut mods: Vec<serde_json::Value> = Vec::new();
     for library in libraries {
         let to = next.join(&library.library);
-        // A real file, never a link: the loader refuses links.
-        if std::fs::hard_link(cache.join(&library.file), &to).is_err() {
-            std::fs::copy(cache.join(&library.file), &to).map_err(io(&to))?;
+        // A real file, never a link: the loader refuses links. Prefer the
+        // downloaded copy; a library preserved from the current folder stays
+        // available even when its cache entry was pruned.
+        let cached = cache.join(&library.file);
+        let source = if cached.is_file() {
+            cached
+        } else {
+            folder.join(&library.library)
+        };
+        if std::fs::hard_link(&source, &to).is_err() {
+            std::fs::copy(&source, &to).map_err(io(&to))?;
         }
         // Its mod's package, or each of the mods it holds (the mods with mixins built together).
         for id in library.held() {
@@ -1256,6 +1351,8 @@ fn native_libs_follow() {
             libraries.push(library);
         }
     }
+    let wanted_ids: BTreeSet<String> = wanted.iter().map(|(_, w)| w.id.clone()).collect();
+    preserve_working_libraries(&mut libraries, &wanted_ids);
     if let Err(e) = put_native_libs(&libraries, &wanted) {
         log::warn!("Sunrise: the native mod libraries were not made again: {e}");
     }

@@ -155,6 +155,7 @@ fn pause_presets_from(
 
 /// Enhanced A3: (x, y, width, height) for each pause preset button. The column
 /// stays left of the pause grid and long names are clipped inside it.
+#[allow(dead_code)]
 fn pause_preset_rects(w: f32, h: f32, count: usize) -> Vec<[f32; 4]> {
     if count == 0 {
         return Vec::new();
@@ -176,6 +177,7 @@ fn pause_preset_rects(w: f32, h: f32, count: usize) -> Vec<[f32; 4]> {
         .collect()
 }
 
+#[allow(dead_code)]
 fn pause_preset_label(atlas: &sunrise_client::hud::HudAtlas, text: &str, width: f32) -> String {
     let count = text.chars().count();
     let fit = atlas.font.fit(text, width.max(8.0));
@@ -384,7 +386,9 @@ impl crate::game::ClientGame<'_> {
             && self.pause_rows().eq(old.rows.iter().copied())
     }
     /// Enhanced A3: the control system whose saved presets the pause menu offers.
-    fn pause_preset_style(&self) -> sunrise_client::android_controls::ControlStyle {
+    pub(in crate::game) fn pause_preset_style(
+        &self,
+    ) -> sunrise_client::android_controls::ControlStyle {
         #[cfg(target_os = "android")]
         {
             self.client.mobile.controls.settings.control_style
@@ -436,7 +440,7 @@ impl crate::game::ClientGame<'_> {
 
     /// Enhanced A3: activates the actual saved control preset selected from the
     /// pause menu, reusing the existing preset selection path.
-    fn activate_pause_control_preset(&mut self, id: &str) {
+    pub(in crate::game) fn activate_pause_control_preset(&mut self, id: &str) {
         let style = self.pause_preset_style();
         #[cfg(target_os = "android")]
         {
@@ -506,6 +510,7 @@ impl crate::game::ClientGame<'_> {
         }
         let presets = self.pause_preset_list();
         let preset_style = self.pause_preset_style();
+        self.pause_looks_ensure_loaded();
         let atlas = &self.client.gui.atlas;
         let (w, h) = (batch.width, batch.height);
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
@@ -531,28 +536,9 @@ impl crate::game::ClientGame<'_> {
             }
         };
         let mut tooltip = None;
-        // Enhanced A3: saved control presets as quick buttons on the left.
-        let preset_rects = pause_preset_rects(w, h, presets.len());
+        // Enhanced A3: saved control presets as customizable quick buttons on the left.
         let active_preset = self.pause_active_preset(preset_style);
-        for (preset, rect) in presets.iter().zip(preset_rects.iter()) {
-            let hover = ui::hovered(self.client.cursor, rect[0], rect[1], rect[2], rect[3]);
-            let selected = preset.id == active_preset;
-            let label = pause_preset_label(atlas, &preset.name, rect[2] - 8.0);
-            ui::button(
-                batch,
-                atlas,
-                rect[0],
-                rect[1],
-                rect[2],
-                rect[3],
-                &Text::literal(label),
-                true,
-                hover || selected,
-            );
-            if hover {
-                tooltip = Some(Text::literal(preset.name.clone()));
-            }
-        }
+        self.draw_pause_preset_quick_buttons(batch, &presets, &active_preset);
         let draw_pause_button =
             |batch: &mut HudBatch,
              tooltip: &mut Option<Text>,
@@ -607,6 +593,7 @@ impl crate::game::ClientGame<'_> {
             draw_pause_button(batch, &mut tooltip, button);
         }
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
+        self.draw_pause_preset_editor(batch, &presets);
         // SpriteIconButton.withTootip: the label as a tooltip.
         if let Some(tip) = tooltip {
             let lines: Vec<Text> = atlas
@@ -677,10 +664,7 @@ impl crate::game::ClientGame<'_> {
                     white,
                 ));
                 lines.push((
-                    format!(
-                        "Game work: CPU {:.1} ms   GPU {:.1} ms",
-                        f.cpu_ms, f.gpu_ms
-                    ),
+                    format!("Game work: CPU {:.1} ms   GPU {:.1} ms", f.cpu_ms, f.gpu_ms),
                     white,
                 ));
             }
@@ -692,9 +676,7 @@ impl crate::game::ClientGame<'_> {
             view.profile.as_str()
         };
         lines.push((format!("Profile: {profile}"), accent));
-        let mb = |b: Option<u64>| {
-            b.map_or_else(|| "-".into(), |b| (b / (1024 * 1024)).to_string())
-        };
+        let mb = |b: Option<u64>| b.map_or_else(|| "-".into(), |b| (b / (1024 * 1024)).to_string());
         lines.push((
             format!(
                 "Memory: game {} MB   GPU {} MB",
@@ -706,10 +688,7 @@ impl crate::game::ClientGame<'_> {
         lines.push((
             format!(
                 "Chunks: {} loaded   {} drawing   {} waiting   {} uploads",
-                view.chunks,
-                view.drawn_sections,
-                view.streaming_queue,
-                view.pending_uploads
+                view.chunks, view.drawn_sections, view.streaming_queue, view.pending_uploads
             ),
             white,
         ));
@@ -831,17 +810,9 @@ impl crate::game::ClientGame<'_> {
             let b = self.interface_batch(size);
             (b.width, b.height)
         };
-        // Enhanced A3: saved control preset quick buttons on the left.
+        // Enhanced A3: saved control preset quick buttons and their appearance editor.
         let presets = self.pause_preset_list();
-        let preset_rects = pause_preset_rects(w, h, presets.len());
-        let fallback;
-        let layout = match self.built_pause(w, h) {
-            Some(layout) => layout,
-            None => {
-                fallback = self.pause_layout(w, h);
-                &fallback
-            }
-        };
+        let preset_style = self.pause_preset_style();
         if self.client.a3_dashboard {
             let (bx, by, bw) = a3_dashboard_back(w, h);
             if ui::hovered(self.client.cursor, bx, by, bw, 20.0) {
@@ -851,14 +822,17 @@ impl crate::game::ClientGame<'_> {
             }
             return Ok(true);
         }
-        for (preset, rect) in presets.iter().zip(preset_rects.iter()) {
-            if ui::hovered(self.client.cursor, rect[0], rect[1], rect[2], rect[3]) {
-                self.client.pause_focus = None;
-                self.play_audio_button_click();
-                self.activate_pause_control_preset(&preset.id);
-                return Ok(true);
-            }
+        if self.pause_preset_click(w, h, &presets, preset_style) {
+            return Ok(true);
         }
+        let fallback;
+        let layout = match self.built_pause(w, h) {
+            Some(layout) => layout,
+            None => {
+                fallback = self.pause_layout(w, h);
+                &fallback
+            }
+        };
         let (sx, sy, sw) = layout.resolution;
         if ui::hovered(self.client.cursor, sx, sy, sw, 20.0) {
             self.client.pause_resolution_drag = true;
@@ -964,6 +938,9 @@ impl crate::game::ClientGame<'_> {
         self.with_screen_input_overrides(|game| game.pause_key_inner(key))
     }
     fn pause_key_inner(&mut self, key: KeyCode) -> Result<bool> {
+        if key == KeyCode::Escape && self.pause_preset_escape() {
+            return Ok(true);
+        }
         if self.client.a3_dashboard {
             return Ok(true);
         }

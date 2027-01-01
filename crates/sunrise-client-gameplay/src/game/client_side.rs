@@ -265,7 +265,6 @@ pub mod integrated_client;
 #[path = "items/interactions.rs"]
 pub(in crate::game) mod interactions;
 #[cfg(feature = "client")]
-#[cfg(feature = "client")]
 #[path = "interface/inventory_input.rs"]
 pub mod inventory_input;
 #[cfg(feature = "client")]
@@ -460,6 +459,12 @@ pub(in crate::game) mod pack_layers;
 #[cfg(feature = "client")]
 #[path = "mobs/part_shearing_client.rs"]
 pub(in crate::game) mod part_shearing_client;
+#[cfg(feature = "client")]
+#[path = "interface/pause_preset_ui.rs"]
+pub(in crate::game) mod pause_preset_ui;
+#[cfg(feature = "client")]
+#[path = "interface/quick_look.rs"]
+pub(in crate::game) mod quick_look;
 #[cfg(feature = "client")]
 #[cfg(test)]
 #[path = "interface/shader_options_device_tests.rs"]
@@ -1851,6 +1856,9 @@ pub struct ClientState {
     #[allow(private_interfaces)]
     pub(in crate::game) inventory_quick_controls:
         inventory_quick_controls::InventoryQuickControlsUi,
+    /// Enhanced A3: per-preset appearance for pause-menu control preset buttons.
+    #[allow(private_interfaces)]
+    pub(in crate::game) pause_preset_ui: pause_preset_ui::PausePresetUi,
     /// Enhanced A3: Play with Friends opened from Options returns to Options.
     pub friends_from_options: bool,
     pub pause_focus: Option<u8>,
@@ -2471,6 +2479,7 @@ impl ClientState {
             a3_dashboard: false,
             pause_resolution_drag: false,
             inventory_quick_controls: Default::default(),
+            pause_preset_ui: Default::default(),
             friends_from_options: false,
             pause_focus: None,
             death_focus: None,
