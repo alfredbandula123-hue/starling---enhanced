@@ -26,6 +26,8 @@ pub struct Social {
     pub(in crate::game) scroll: f32,
     /// Opened from the pause menu: Done goes back there.
     pub(in crate::game) from_pause: bool,
+    /// Enhanced A3: opened from Options: Done goes back there.
+    pub(in crate::game) from_options: bool,
 }
 
 impl crate::game::ClientGame<'_> {
@@ -54,11 +56,26 @@ impl crate::game::ClientGame<'_> {
         self.client.social.tooltip = Default::default();
         self.client.social.scroll = 0.0;
         self.client.social.from_pause = from_pause;
+        self.client.social.from_options = false;
+        self.set_screen(Screen::Social);
+        self.capture(false);
+    }
+    /// Enhanced A3: Social Interactions opened from Options returns to Options.
+    pub(in crate::game::client_side) fn open_social_from_options(&mut self) {
+        self.client.social.page = Page::All;
+        self.client.social.search.set_value("");
+        self.client.social.tooltip = Default::default();
+        self.client.social.scroll = 0.0;
+        self.client.social.from_pause = false;
+        self.client.social.from_options = true;
         self.set_screen(Screen::Social);
         self.capture(false);
     }
     pub fn close_social(&mut self) {
-        if self.client.social.from_pause {
+        if self.client.social.from_options {
+            self.client.social.from_options = false;
+            self.set_screen(Screen::Options);
+        } else if self.client.social.from_pause {
             self.set_screen(Screen::Paused);
         } else {
             self.set_screen(Screen::Playing);
@@ -284,6 +301,7 @@ impl Default for Social {
             tooltip: Default::default(),
             scroll: 0.0,
             from_pause: false,
+            from_options: false,
         }
     }
 }

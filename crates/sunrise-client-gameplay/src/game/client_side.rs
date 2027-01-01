@@ -1841,6 +1841,10 @@ pub struct ClientState {
     pub pause_menu: bool,
     /// The pause screen shows the A3 Performance Dashboard instead of its buttons.
     pub a3_dashboard: bool,
+    /// Enhanced A3: the pause menu's quick resolution slider is being dragged.
+    pub pause_resolution_drag: bool,
+    /// Enhanced A3: Play with Friends opened from Options returns to Options.
+    pub friends_from_options: bool,
     pub pause_focus: Option<u8>,
     pub(in crate::game::client_side) death_focus: Option<u8>,
     /// The screen ([`Game::key_screen`]) the menu focus belongs to. Another
@@ -2457,6 +2461,8 @@ impl ClientState {
             screen_blur_requested: Default::default(),
             pause_menu: true,
             a3_dashboard: false,
+            pause_resolution_drag: false,
+            friends_from_options: false,
             pause_focus: None,
             death_focus: None,
             focus_screen: 0,

@@ -281,8 +281,22 @@ impl ClientGame<'_> {
                     super::packs::open_uri(url);
                 }
             }
-            Action::Done => self.set_screen(super::Screen::Paused),
+            Action::Done => self.close_friends(),
         }
+    }
+    /// Enhanced A3: the Play with Friends screen returns to Options when opened there.
+    pub(in crate::game::client_side) fn open_friends(&mut self, from_options: bool) {
+        self.client.friends_from_options = from_options;
+        self.set_screen(super::Screen::Friends);
+    }
+    pub(in crate::game::client_side) fn close_friends(&mut self) {
+        let back = if self.client.friends_from_options {
+            self.client.friends_from_options = false;
+            super::Screen::Options
+        } else {
+            super::Screen::Paused
+        };
+        self.set_screen(back);
     }
 
     /// Whether the pause menu offers Play with Friends (a singleplayer world).

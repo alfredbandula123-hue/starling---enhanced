@@ -23,7 +23,22 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn draw_friends_screen(&mut self, batch: &mut HudBatch) {
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
-        self.set_screen(Screen::Paused);
+        self.close_friends();
+    }
+
+    pub(in crate::game::client_side) fn open_friends(&mut self, from_options: bool) {
+        self.client.friends_from_options = from_options;
+        self.set_screen(Screen::Friends);
+    }
+
+    pub(in crate::game::client_side) fn close_friends(&mut self) {
+        let back = if self.client.friends_from_options {
+            self.client.friends_from_options = false;
+            Screen::Options
+        } else {
+            Screen::Paused
+        };
+        self.set_screen(back);
     }
 
     pub(in crate::game) fn friends_screen_press_child(&mut self, _tag: u64) -> bool {

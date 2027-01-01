@@ -153,9 +153,8 @@ pub struct PauseLayout {
     pub(in crate::game) inputs: PauseInputs,
     /// `(x, y, width, label key, action id, active)`, in `PauseScreen`'s order.
     pub buttons: Vec<(f32, f32, f32, &'static str, u8, bool)>,
-    /// `(x, y, sprite)`: the report bugs, feedback, friends and player reporting
-    /// icons, in that order.
-    pub(in crate::game) icons: [(f32, f32, &'static str); 4],
+    /// Enhanced A3: `(x, y, width)` of the quick resolution slider above Back to Game.
+    pub resolution: (f32, f32, f32),
 }
 
 /// What `PauseScreen.init` reads and the paused screen can see change while it
@@ -1106,7 +1105,7 @@ mod tests {
 
     /// The pause menu's layout is made when it opens and when it resizes, not
     /// per frame: the build keeps it, and the readers get the same buttons and
-    /// icons the frame drew.
+    /// quick resolution slider the frame drew.
     #[test]
     fn the_pause_layout_is_built_once_per_open_and_resize() {
         let mut state = ScreenBuildState::default();
@@ -1117,12 +1116,7 @@ mod tests {
                 (113.0, 74.0, 204.0, "menu.returnToGame", 0, true),
                 (113.0, 98.0, 98.0, "gui.advancements", 4, true),
             ],
-            icons: [
-                (173.0, 122.0, "pause_menu/bug"),
-                (197.0, 122.0, "pause_menu/social_interactions"),
-                (221.0, 122.0, "friends/friends"),
-                (245.0, 122.0, "pause_menu/player_reporting"),
-            ],
+            resolution: (117.0, 74.0, 204.0),
         };
         state.sync(
             Screen::Paused,
@@ -1147,7 +1141,7 @@ mod tests {
         let moved = PauseLayout {
             inputs: PauseInputs::default(),
             buttons: vec![(500.0, 200.0, 204.0, "menu.returnToGame", 0, true)],
-            icons: layout.icons,
+            resolution: layout.resolution,
         };
         state.sync(
             Screen::Paused,
@@ -1181,7 +1175,7 @@ mod tests {
                 ..Default::default()
             },
             buttons: moved.buttons.clone(),
-            icons: moved.icons,
+            resolution: moved.resolution,
         };
         state.sync(
             Screen::Paused,

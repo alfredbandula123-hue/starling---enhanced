@@ -112,8 +112,32 @@ impl ScreenClientExt for Screen {
 /// aligned at (0.5, 0.25). Extra rows hold a server dialog or links
 /// (`PauseScreen.getCustomAdditions`) or registered pages.
 fn pause_grid(w: f32, h: f32, extra_rows: u8) -> (f32, f32) {
-    let (grid_w, grid_h) = (212.0, 166.0 + 24.0 * f32::from(extra_rows));
+    // Enhanced A3: the extra row above Back to Game holds the quick resolution slider.
+    let (grid_w, grid_h) = (212.0, 190.0 + 24.0 * f32::from(extra_rows));
     (((w - grid_w) * 0.5).floor(), ((h - grid_h) * 0.25).floor())
+}
+
+/// The quick resolution slider above Back to Game: (x, y, width), 20 high.
+fn pause_resolution_slider(w: f32, h: f32, extra_rows: u8) -> (f32, f32, f32) {
+    let (x0, y0) = pause_grid(w, h, extra_rows);
+    (x0 + 4.0, y0 + 50.0, 204.0)
+}
+const QUICK_RESOLUTION_MIN: u32 = 25;
+const QUICK_RESOLUTION_MAX: u32 = 100;
+const QUICK_RESOLUTION_STEP: u32 = 5;
+fn pause_resolution_value(pct: u32) -> f32 {
+    let span = (QUICK_RESOLUTION_MAX - QUICK_RESOLUTION_MIN) as f32;
+    (pct.clamp(QUICK_RESOLUTION_MIN, QUICK_RESOLUTION_MAX) - QUICK_RESOLUTION_MIN) as f32 / span
+}
+fn pause_resolution_from_slider(x: f32, w: f32, cursor_x: f32) -> u32 {
+    let value = ui::slider_value(x, w, cursor_x) as f32;
+    let steps = ((QUICK_RESOLUTION_MAX - QUICK_RESOLUTION_MIN) / QUICK_RESOLUTION_STEP) as f32;
+    let pct = QUICK_RESOLUTION_MIN as f32
+        + (value * steps).round() * QUICK_RESOLUTION_STEP as f32;
+    pct.clamp(QUICK_RESOLUTION_MIN as f32, QUICK_RESOLUTION_MAX as f32) as u32
+}
+fn pause_extra_rows(links: bool, additions: bool, rows: &[(&'static str, u8)]) -> u8 {
+    u8::from(links || additions) + rows.len() as u8
 }
 
 /// PauseScreen buttons: (x, y, width, label key, action id, active).
@@ -134,33 +158,33 @@ fn pause_buttons(
     rows: &[(&'static str, u8)],
 ) -> Vec<(f32, f32, f32, &'static str, u8, bool)> {
     let row3 = links || additions;
-    let extra = u8::from(row3) + rows.len() as u8;
+    let extra = pause_extra_rows(links, additions, rows);
     let (x0, y0) = pause_grid(w, h, extra);
     let down = 24.0 * f32::from(extra);
     let mut v = vec![
-        (x0 + 4.0, y0 + 50.0, 204.0, "menu.returnToGame", 0, true),
-        (x0 + 4.0, y0 + 74.0, 98.0, "gui.advancements", 4, true),
-        (x0 + 110.0, y0 + 74.0, 98.0, "gui.stats", 3, true),
-        // Enhanced A3: the performance dashboard takes the middle row.
-        (x0 + 4.0, y0 + 98.0, 204.0, "a3.dashboard", 16, true),
+        (x0 + 4.0, y0 + 74.0, 204.0, "menu.returnToGame", 0, true),
+        (x0 + 4.0, y0 + 98.0, 98.0, "gui.advancements", 4, true),
+        (x0 + 110.0, y0 + 98.0, 98.0, "gui.stats", 3, true),
+        // Enhanced A3: Mods takes the middle row and opens the real Mods page.
+        (x0 + 4.0, y0 + 122.0, 204.0, "sunrise.pages.mods", 16, true),
     ];
     if additions {
         // addCustomDialogButtons: one full-width button, labelled with the
         // dialog's CommonDialogData.computeExternalTitle.
-        v.push((x0 + 4.0, y0 + 122.0, 204.0, "", 14, true));
+        v.push((x0 + 4.0, y0 + 146.0, 204.0, "", 14, true));
     } else if links {
         // CommonDialogData.computeExternalTitle of Dialogs.SERVER_LINKS.
-        v.push((x0 + 4.0, y0 + 122.0, 204.0, "menu.server_links", 11, true));
+        v.push((x0 + 4.0, y0 + 146.0, 204.0, "menu.server_links", 11, true));
     }
     for (k, &(key, id)) in rows.iter().enumerate() {
-        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + k as f32);
+        let y = y0 + 146.0 + 24.0 * (f32::from(u8::from(row3)) + k as f32);
         v.push((x0 + 4.0, y, 204.0, key, id, true));
     }
     v.extend([
-        (x0 + 4.0, y0 + 122.0 + down, 98.0, "menu.options", 1, true),
+        (x0 + 4.0, y0 + 146.0 + down, 98.0, "menu.options", 1, true),
         (
             x0 + 110.0,
-            y0 + 122.0 + down,
+            y0 + 146.0 + down,
             98.0,
             "options.worldOptions.button",
             9,
@@ -168,7 +192,7 @@ fn pause_buttons(
         ),
         (
             x0 + 4.0,
-            y0 + 146.0 + down,
+            y0 + 170.0 + down,
             204.0,
             if remote {
                 "menu.disconnect"
@@ -182,65 +206,19 @@ fn pause_buttons(
     v
 }
 
-/// The icon row: report bugs, feedback, friends, player reporting.
-/// `FRIENDS_ICON` (vanilla's `CommonButtons.friends`) opens Sunrise's
-/// Play with Friends; the first two open their link through
-/// `ConfirmLinkScreen`; player reporting opens `SocialInteractionsScreen`.
-const FRIENDS_ICON: usize = 2;
 /// `CommonLinks.SNAPSHOT_BUGS_FEEDBACK`, behind `PauseScreen.REPORT_BUGS`.
-const BUGS_LINK: &str = "https://aka.ms/snapshotbugs?ref=game";
+pub(super) const BUGS_LINK: &str = "https://aka.ms/snapshotbugs?ref=game";
 /// `CommonLinks.RELEASE_FEEDBACK` / `SNAPSHOT_FEEDBACK`, by `WorldVersion.stable()`.
-fn feedback_link() -> &'static str {
+pub(super) fn feedback_link() -> &'static str {
     if sunrise_core::version::STABLE {
         "https://aka.ms/javafeedback?ref=game"
     } else {
         "https://aka.ms/snapshotfeedback?ref=game"
     }
 }
-/// `PauseScreen.createPauseMenu`'s icon tooltips (`SpriteIconButton.withTootip`).
-const ICON_LABELS: [&str; 4] = [
-    "menu.reportBugs",
-    "menu.sendFeedback",
-    "gui.friends.open",
-    "menu.playerReporting",
-];
-/// Whether an icon button is active: `reportBugsButton.active =
-/// !dataVersion().isSideSeries()` (26.3 is the `main` series), the feedback
-/// button always, friends when the friends list is shown.
-fn icon_active(icon: usize, friends: bool) -> bool {
-    match icon {
-        0 | 1 | 3 => true,
-        FRIENDS_ICON => friends,
-        _ => false,
-    }
-}
-fn pause_icon_focus_ids(friends: bool) -> Vec<u8> {
-    (0..4)
-        .filter(|&i| icon_active(i, friends))
-        .map(|i| if i == FRIENDS_ICON { 10 } else { 12 + i as u8 })
-        .collect()
-}
 /// The pause menu's first id for the pages crates registered there: id `ADDED_PAGES + i` opens
 /// registered page `i`.
 const ADDED_PAGES: u8 = 40;
-fn pause_icons(
-    w: f32,
-    _h: f32,
-    _links: bool,
-    _additions: bool,
-    _rows: &[(&'static str, u8)],
-) -> [(f32, f32, &'static str); 4] {
-    // Enhanced A3: the small icon row left the middle of the menu for the
-    // top-right corner, so the middle row holds the performance dashboard.
-    let x0 = (w - 104.0 - 8.0).max(4.0).floor();
-    let y = 8.0;
-    [
-        (x0, y, "pause_menu/bug"),
-        (x0 + 28.0, y, "pause_menu/social_interactions"),
-        (x0 + 56.0, y, "friends/friends"),
-        (x0 + 84.0, y, "pause_menu/player_reporting"),
-    ]
-}
 
 /// The A3 Performance Dashboard's Back button: (x, y, width), 20 high.
 fn a3_dashboard_back(w: f32, h: f32) -> (f32, f32, f32) {
@@ -378,7 +356,11 @@ impl crate::game::ClientGame<'_> {
                 inputs.additions,
                 &inputs.rows,
             ),
-            icons: pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows),
+            resolution: pause_resolution_slider(
+                w,
+                h,
+                pause_extra_rows(inputs.links, inputs.additions, &inputs.rows),
+            ),
         }
     }
     pub(in crate::game::client_side) fn draw_pause_menu(&mut self, batch: &mut HudBatch) {
@@ -397,7 +379,6 @@ impl crate::game::ClientGame<'_> {
             );
             return;
         }
-        let friends = self.friends_shown();
         let atlas = &self.client.gui.atlas;
         let (w, h) = (batch.width, batch.height);
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
@@ -449,60 +430,29 @@ impl crate::game::ClientGame<'_> {
                     *tooltip = Some(Text::translate("menu.custom_options.tooltip", &[]));
                 }
             };
-        // `PauseScreen.init` adds Back to Game, Advancements, Statistics, then the icon row,
+        // Enhanced A3: quick resolution slider above Back to Game.
+        let (sx, sy, sw) = layout.resolution;
+        let pct = self.client.settings.sunrise.resolution_scale;
+        let label = Text::translate(
+            "a3.quick_resolution",
+            &[Text::literal(format!("{}%", pct.clamp(25, 100)))],
+        );
+        ui::slider(
+            batch,
+            atlas,
+            sx,
+            sy,
+            sw,
+            &label,
+            pause_resolution_value(pct),
+            ui::hovered(self.client.cursor, sx, sy, sw, 20.0),
+            true,
+            self.client.pause_resolution_drag,
+        );
+        // `PauseScreen.init` adds Back to Game, Advancements, Statistics,
         // then the remaining buttons (Options..., Open to LAN, Save and Quit to Title, etc.).
         for button in layout.buttons.iter().take(3) {
             draw_pause_button(batch, &mut tooltip, button);
-        }
-        for (i, &(x, y, sprite)) in layout.icons.iter().enumerate() {
-            let id = if i == FRIENDS_ICON { 10 } else { 12 + i as u8 };
-            let active = icon_active(i, friends);
-            let is_focused = self.client.pause_focus == Some(id);
-            let hover = active && (ui::hovered(self.client.cursor, x, y, 20.0, 20.0) || is_focused);
-            let rect = [x, y, 20.0, 20.0];
-            let label = Text::translate(ICON_LABELS[i], &[]);
-            let icon_key = widgets::EngineWidgetKey {
-                key: widgets::stable_key_from_text(&label),
-                bucket: widgets::WidgetBucket::Button,
-                occurrence: 0,
-            };
-            let blocked = self.engine_key_blocked(&icon_key);
-            // Keep the control socket's legacy name for the Friends icon when not suppressed.
-            if i == FRIENDS_ICON && !blocked {
-                sunrise_client::widgets::record(super::friends::TITLE, rect, active);
-            }
-            ui::button_decorated(
-                batch,
-                atlas,
-                rect,
-                &label,
-                ui::ButtonVisualState {
-                    active,
-                    hovered: hover,
-                    focused: is_focused,
-                },
-                ui::ButtonStyle {
-                    icon: Some(ui::ButtonIcon::Centered { sprite, size: 15.0 }),
-                    ..ui::ButtonStyle::default()
-                },
-                |r| {
-                    let t = |key: &str| Text::translate(key, &[]).plain();
-                    if i == FRIENDS_ICON {
-                        widgets::Narratable::named(t("gui.friends.open.narration"), r, active)
-                            .hint(t("gui.friends.open.tooltip"))
-                    } else {
-                        let key = ICON_LABELS[i];
-                        widgets::Narratable::button(t(key), r, active).hint(t(key))
-                    }
-                },
-            );
-            if hover && !blocked && !widgets::active_tooltip_overridden(&icon_key) {
-                tooltip = Some(if i == FRIENDS_ICON {
-                    Text::literal(super::friends::title())
-                } else {
-                    Text::translate(ICON_LABELS[i], &[])
-                });
-            }
         }
         for button in layout.buttons.iter().skip(3) {
             draw_pause_button(batch, &mut tooltip, button);
@@ -658,6 +608,7 @@ impl crate::game::ClientGame<'_> {
         );
     }
     pub fn execute_pause_action(&mut self, hit: u8) -> Result<()> {
+        self.client.pause_resolution_drag = false;
         match hit {
             0 => {
                 self.client.pause_focus = None;
@@ -667,13 +618,16 @@ impl crate::game::ClientGame<'_> {
             }
             16 => {
                 self.client.pause_focus = None;
-                self.client.a3_dashboard = true;
+                self.open_options_at(false, sunrise_client::options_ui::Page::Mods);
             }
             1 => self.open_options(false),
             3 => self.open_stats(),
             4 => self.open_advancements(true),
             9 => self.open_world_options(),
-            10 => self.set_screen(Screen::Friends),
+            10 => {
+                self.client.friends_from_options = false;
+                self.set_screen(Screen::Friends);
+            }
             // DialogConnectionAccess.openDialog(Dialogs.SERVER_LINKS).
             11 => {
                 self.client.links_ui.scroll = 0.0;
@@ -745,6 +699,14 @@ impl crate::game::ClientGame<'_> {
             }
             return Ok(true);
         }
+        let (sx, sy, sw) = layout.resolution;
+        if ui::hovered(self.client.cursor, sx, sy, sw, 20.0) {
+            self.client.pause_resolution_drag = true;
+            self.client.pause_focus = None;
+            let pct = pause_resolution_from_slider(sx, sw, self.client.cursor.0);
+            self.set_pause_resolution(pct, false);
+            return Ok(true);
+        }
         let additions = self.pause_screen_additions();
         let pause_button_label = |key: &'static str, id: u8| -> Text {
             match (id, &additions) {
@@ -752,7 +714,6 @@ impl crate::game::ClientGame<'_> {
                 _ => Text::translate(key, &[]),
             }
         };
-        let icons = layout.icons;
         let hit = layout
             .buttons
             .iter()
@@ -769,43 +730,7 @@ impl crate::game::ClientGame<'_> {
                 )
                 .is_some_and(|[rx, ry, rw, rh]| ui::hovered(self.client.cursor, rx, ry, rw, rh))
             })
-            .map(|b| b.4)
-            .or_else(|| {
-                // The report bugs, feedback and player reporting icons (ids 12, 13 and 15).
-                [0, 1, 3]
-                    .into_iter()
-                    .find(|&i| {
-                        let label = Text::translate(ICON_LABELS[i], &[]);
-                        widgets::resolve_engine_input(
-                            widgets::WidgetBucket::Button,
-                            Some(&label),
-                            None,
-                            0,
-                            [icons[i].0, icons[i].1, 20.0, 20.0],
-                            true,
-                        )
-                        .is_some_and(|[rx, ry, rw, rh]| {
-                            ui::hovered(self.client.cursor, rx, ry, rw, rh)
-                        })
-                    })
-                    .map(|i| 12 + i as u8)
-            })
-            .or_else(|| {
-                let label = Text::translate(ICON_LABELS[FRIENDS_ICON], &[]);
-                (self.friends_shown()
-                    && widgets::resolve_engine_input(
-                        widgets::WidgetBucket::Button,
-                        Some(&label),
-                        None,
-                        0,
-                        [icons[FRIENDS_ICON].0, icons[FRIENDS_ICON].1, 20.0, 20.0],
-                        true,
-                    )
-                    .is_some_and(|[rx, ry, rw, rh]| {
-                        ui::hovered(self.client.cursor, rx, ry, rw, rh)
-                    }))
-                .then_some(10)
-            });
+            .map(|b| b.4);
         if let Some(id) = hit {
             self.client.pause_focus = Some(id);
             self.play_audio_button_click();
@@ -813,6 +738,67 @@ impl crate::game::ClientGame<'_> {
             return Ok(true);
         }
         Ok(hit.is_some())
+    }
+    /// The pause menu's quick resolution slider: drag moves it, release saves.
+    pub(in crate::game::client_side) fn pause_drag(&mut self) -> Result<bool> {
+        if !self.client.pause_resolution_drag || !self.client.pause_menu {
+            return Ok(false);
+        }
+        let (w, h) = {
+            let size = self
+                .client
+                .renderer
+                .0
+                .as_ref()
+                .map_or([1, 1], |r| [r.config.width, r.config.height]);
+            let b = self.interface_batch(size);
+            (b.width, b.height)
+        };
+        let fallback;
+        let layout = match self.built_pause(w, h) {
+            Some(layout) => layout,
+            None => {
+                fallback = self.pause_layout(w, h);
+                &fallback
+            }
+        };
+        let (sx, _, sw) = layout.resolution;
+        let pct = pause_resolution_from_slider(sx, sw, self.client.cursor.0);
+        self.set_pause_resolution(pct, false);
+        Ok(true)
+    }
+    pub(in crate::game::client_side) fn pause_release(&mut self) -> bool {
+        if !self.client.pause_resolution_drag {
+            return false;
+        }
+        self.client.pause_resolution_drag = false;
+        let pct = self.client.settings.sunrise.resolution_scale;
+        self.set_pause_resolution(pct, true);
+        true
+    }
+    fn set_pause_resolution(&mut self, pct: u32, save: bool) {
+        let pct = pct.clamp(QUICK_RESOLUTION_MIN, QUICK_RESOLUTION_MAX);
+        self.client.settings.sunrise.resolution_scale = pct;
+        #[cfg(target_os = "android")]
+        {
+            self.client
+                .mobile
+                .controls
+                .settings
+                .resolution_scale_percent = pct;
+            if save {
+                let _ = self.client.mobile.controls.settings.save();
+            }
+        }
+        if let Some(renderer) = self.client.renderer.0.as_mut() {
+            let g = &self.client.settings.sunrise;
+            let scale =
+                super::super::frame_autotune::world_scale(g, &self.client.dynamic_resolution);
+            super::super::frame_autotune::apply_world_post(renderer, g, scale);
+        }
+        if save {
+            self.client.settings.save(&Self::options_path());
+        }
     }
     pub(in crate::game::client_side) fn pause_key(&mut self, key: KeyCode) -> Result<bool> {
         self.with_screen_input_overrides(|game| game.pause_key_inner(key))
@@ -868,31 +854,7 @@ impl crate::game::ClientGame<'_> {
                 Some((b.4, rect, self.engine_tab_order_group(&key)))
             })
             .collect();
-        let icons = layout.icons;
         let mut active_entries: Vec<(u8, i32)> = buttons.iter().map(|b| (b.0, b.2)).collect();
-        let friends = self.friends_shown();
-        active_entries.extend(pause_icon_focus_ids(friends).into_iter().filter_map(|id| {
-            let idx = if id == 10 {
-                FRIENDS_ICON
-            } else {
-                usize::from(id - 12)
-            };
-            let label = Text::translate(ICON_LABELS[idx], &[]);
-            widgets::resolve_engine_input(
-                widgets::WidgetBucket::Button,
-                Some(&label),
-                None,
-                0,
-                [icons[idx].0, icons[idx].1, 20.0, 20.0],
-                icon_active(idx, friends),
-            )?;
-            let key = widgets::EngineWidgetKey {
-                key: widgets::stable_key_from_text(&label),
-                bucket: widgets::WidgetBucket::Button,
-                occurrence: 0,
-            };
-            Some((id, self.engine_tab_order_group(&key)))
-        }));
         active_entries.sort_by_key(|&(_, group)| group);
         let active_ids: Vec<u8> = active_entries.into_iter().map(|(id, _)| id).collect();
         if active_ids.is_empty() {
@@ -933,25 +895,10 @@ impl crate::game::ClientGame<'_> {
                 Ok(true)
             }
             KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight => {
-                let mut rects: Vec<(u8, f32, f32, f32)> = buttons
+                let rects: Vec<(u8, f32, f32, f32)> = buttons
                     .iter()
                     .map(|&(id, [x, y, bw, _], _)| (id, x, y, bw))
                     .collect();
-                let friends = self.friends_shown();
-                for (i, &(x, y, _)) in icons.iter().enumerate() {
-                    let id = if i == FRIENDS_ICON { 10 } else { 12 + i as u8 };
-                    let label = Text::translate(ICON_LABELS[i], &[]);
-                    if let Some([rx, ry, rw, _]) = widgets::resolve_engine_input(
-                        widgets::WidgetBucket::Button,
-                        Some(&label),
-                        None,
-                        0,
-                        [x, y, 20.0, 20.0],
-                        icon_active(i, friends),
-                    ) {
-                        rects.push((id, rx, ry, rw));
-                    }
-                }
                 let cur_id = self.client.pause_focus.unwrap_or(0);
                 if let Some(cur) = rects.iter().find(|r| r.0 == cur_id) {
                     let (cx, cy) = (cur.1 + cur.3 / 2.0, cur.2 + 10.0);
@@ -1365,7 +1312,7 @@ impl crate::game::ClientGame<'_> {
 mod tests {
     use super::{
         ADDED_PAGES, Screen, ScreenClientExt as _, death_buttons, pause_buttons,
-        pause_icon_focus_ids, pause_icons,
+        pause_resolution_from_slider, pause_resolution_slider, pause_resolution_value,
     };
 
     #[test]
@@ -1457,18 +1404,25 @@ mod tests {
     }
 
     #[test]
-    fn pause_icons_report_bugs_and_feedback_are_active_like_vanilla() {
-        use super::{FRIENDS_ICON, icon_active};
-        // PauseScreen.createPauseMenu: the bug and feedback buttons are live,
-        // friends follows its list, player reporting opens the social screen.
-        assert!(icon_active(0, false) && icon_active(1, false) && icon_active(3, false));
-        assert!(icon_active(FRIENDS_ICON, true) && !icon_active(FRIENDS_ICON, false));
+    fn pause_menu_middle_row_opens_the_mods_page() {
+        let buttons = pause_buttons(427.0, 240.0, true, false, false, &[]);
+        let mods = buttons.iter().find(|b| b.4 == 16).unwrap();
+        assert_eq!(mods.3, "sunrise.pages.mods");
+        assert!(mods.5);
     }
 
     #[test]
-    fn pause_keyboard_focus_includes_the_active_icon_buttons() {
-        assert_eq!(pause_icon_focus_ids(false), [12, 13, 15]);
-        assert_eq!(pause_icon_focus_ids(true), [12, 13, 10, 15]);
+    fn quick_resolution_slider_sits_above_back_to_game_and_snaps_in_fives() {
+        let (sx, sy, sw) = pause_resolution_slider(427.0, 240.0, 0);
+        let buttons = pause_buttons(427.0, 240.0, true, false, false, &[]);
+        let back = buttons.iter().find(|b| b.4 == 0).unwrap();
+        assert_eq!((sx, sw), (back.0, back.2));
+        assert!(sy + 20.0 < back.1);
+        assert_eq!(pause_resolution_from_slider(sx, sw, sx - 10.0), 25);
+        assert_eq!(pause_resolution_from_slider(sx, sw, sx + sw + 10.0), 100);
+        assert_eq!(pause_resolution_from_slider(sx, sw, sx + sw * 0.5), 65);
+        assert_eq!(pause_resolution_value(25), 0.0);
+        assert_eq!(pause_resolution_value(100), 1.0);
     }
 
     #[test]
@@ -1479,10 +1433,6 @@ mod tests {
         assert_eq!(links.2, 204.0);
         assert_eq!(links.3, "menu.server_links");
         assert!(links.5);
-        // The icon row moved to the top-right corner; Options and Disconnect move down 24.
-        let icons = pause_icons(427.0, 240.0, true, false, &[]);
-        assert_eq!(icons[0].1, 8.0);
-        assert!(links.1 > icons[0].1);
         for b in &with {
             if b.4 == 1 || b.4 == 9 || b.4 == 2 {
                 let same = without.iter().find(|o| o.4 == b.4).unwrap();
@@ -1509,10 +1459,6 @@ mod tests {
             let link = links.iter().find(|b| b.4 == id).unwrap();
             assert_eq!(add.1, link.1);
         }
-        assert_eq!(
-            pause_icons(427.0, 240.0, true, true, &[])[0].1,
-            pause_icons(427.0, 240.0, true, false, &[])[0].1
-        );
     }
     #[test]
     fn registered_pages_stack_above_options_in_the_pause_menu() {

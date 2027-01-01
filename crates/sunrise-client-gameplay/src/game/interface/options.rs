@@ -259,6 +259,7 @@ impl crate::game::ClientGame<'_> {
         self.clear_device_keys();
         self.client.options_from_title = from_title;
         let minecart_improvements = self.minecart_improvements();
+        let friends_available = self.friends_shown();
         let ui = &mut self.client.chat_ui.options;
         // The game puts the skin on (game/own_skin.rs).
         ui.skin_page = true;
@@ -267,6 +268,7 @@ impl crate::game::ClientGame<'_> {
         ui.profile_key = sunrise_client::accounts::player_key();
         ui.skin_cloud = sunrise_client::accounts::skin_cloud();
         ui.offer_catalog();
+        ui.friends_available = friends_available;
         ui.open_at(!from_title && self.client.title.0.is_none(), page);
         ui.capture_video_atlas(&self.client.settings);
         ui.minecart_improvements = minecart_improvements;
@@ -712,6 +714,14 @@ impl crate::game::ClientGame<'_> {
                 Event::OpenCatalog(shelf) => self.open_catalog_on(catalog_shelf(shelf)),
                 #[cfg(not(target_os = "android"))]
                 Event::OpenCatalog(_) => {}
+                Event::ReportBugs => {
+                    self.confirm_trusted_link(super::screens::BUGS_LINK, Screen::Options)
+                }
+                Event::SendFeedback => {
+                    self.confirm_trusted_link(super::screens::feedback_link(), Screen::Options)
+                }
+                Event::OpenFriends => self.open_friends(true),
+                Event::OpenSocial => self.open_social_from_options(),
                 Event::DataPacks(ids) => {
                     let resources = self.common.vanilla_root();
                     if let Some(title) = &mut self.client.title.0 {

@@ -206,6 +206,47 @@ impl OptionsUi {
                     let b = button(x, y, 150.0, tr(key), page.map_or(Act::None, Act::Push));
                     out.push(if page.is_some() { b } else { inactive(b) });
                 }
+                // Enhanced A3: the four pause-menu icons moved here, top-right, in-world only.
+                if self.in_world {
+                    let mut community = vec![
+                        ("menu.reportBugs", "pause_menu/bug", Act::ReportBugs),
+                        (
+                            "menu.sendFeedback",
+                            "pause_menu/social_interactions",
+                            Act::SendFeedback,
+                        ),
+                    ];
+                    if self.friends_available {
+                        community.push((
+                            "sunrise.friends.title",
+                            "friends/friends",
+                            Act::OpenFriends,
+                        ));
+                    }
+                    community.push((
+                        "menu.playerReporting",
+                        "pause_menu/player_reporting",
+                        Act::OpenSocial,
+                    ));
+                    let n = community.len() as f32;
+                    let x0 = (w - n * 24.0).max(4.0).floor();
+                    for (i, (key, sprite, act)) in community.into_iter().enumerate() {
+                        out.push(Widget {
+                            x: x0 + i as f32 * 24.0,
+                            y: 4.0,
+                            w: 20.0,
+                            h: 20.0,
+                            kind: WKind::Button {
+                                label: tr(key),
+                                active: true,
+                                act,
+                                icon: Some(sprite.into()),
+                            },
+                            list: false,
+                            row: 0,
+                        });
+                    }
+                }
                 out.push(done(h - 27.0));
                 top = 0.0;
                 bottom = 0.0;

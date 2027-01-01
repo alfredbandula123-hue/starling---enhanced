@@ -5516,6 +5516,7 @@ impl crate::game::ClientGame<'_> {
                 taken
             }
             Screen::Paused if left_press && self.client.pause_menu => self.pause_click()?,
+            Screen::Paused if left => self.pause_release(),
             Screen::WorldOptions if left_press => self.world_options_click(),
             Screen::ServerLinks if left_press => self.server_links_click()?,
             Screen::DebugOptions if left_press => self.debug_options_click(),
@@ -5582,6 +5583,7 @@ impl crate::game::ClientGame<'_> {
             Screen::DebugOptions if left => self.debug_options_drag(),
             Screen::WorldOptions if left => self.world_options_drag(),
             Screen::Options if left => self.options_drag()?,
+            Screen::Paused if left => self.pause_drag()?,
             Screen::Creative => {
                 let batch = HudBatch::new(framebuffer, self.client.settings.gui_scale_inputs());
                 let (_, oy) = Self::creative_origin(&batch);

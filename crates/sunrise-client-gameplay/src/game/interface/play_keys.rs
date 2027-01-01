@@ -137,6 +137,7 @@ impl crate::game::ClientGame<'_> {
                         self.clear_screen_focus();
                     }
                     self.client.pause_focus = None;
+                    self.client.pause_resolution_drag = false;
                     self.set_screen(Screen::Playing);
                     self.client.pause_menu = true;
                     self.capture(true);
@@ -147,7 +148,8 @@ impl crate::game::ClientGame<'_> {
                         self.death_confirm_answer(false)?;
                     }
                 }
-                Screen::Stats | Screen::Friends => self.set_screen(Screen::Paused),
+                Screen::Stats => self.set_screen(Screen::Paused),
+                Screen::Friends => self.close_friends(),
                 Screen::Social => self.close_social(),
                 Screen::ServerLinks => self.set_screen(Screen::Paused),
                 // ConfirmScreen.keyPressed: Escape answers no; both return to

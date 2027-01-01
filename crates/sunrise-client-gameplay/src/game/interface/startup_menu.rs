@@ -894,7 +894,11 @@ impl Loading {
                 | Event::NativeSetting(..)
                 | Event::ModConfigScreen(_)
                 | Event::OpenCatalog(_)
-                | Event::NativeGame(_) => {}
+                | Event::NativeGame(_)
+                | Event::ReportBugs
+                | Event::SendFeedback
+                | Event::OpenFriends
+                | Event::OpenSocial => {}
                 // Saved by `Changed`; the game reads the native mods' set as it starts.
                 Event::ModToggled(_) => {}
                 // Options.createSoundSliderOptionInstance: the preview plays without a level,

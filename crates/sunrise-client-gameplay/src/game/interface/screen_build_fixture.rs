@@ -2,7 +2,7 @@
 //! `SUNRISE_SCREEN_BUILD_FIXTURE=CASES,OUTPUT` the game loads its resources,
 //! opens each case's container or pause screen state, builds its layout and
 //! prints the panel, the origin, the slot boxes, the slot a cursor point
-//! hovers, the pause menu's buttons and icons, and the chat and command block
+//! hovers, the pause menu's buttons and quick resolution slider, and the chat and command block
 //! screens' widgets, in the format of `VanillaScreenBuildOracle`.
 use super::{Screen, screen_build::ScreenLayout};
 use serde_json::Value;
@@ -90,14 +90,13 @@ impl crate::game::ClientGame<'_> {
                     serde_json::json!([x as i32, y as i32, w as i32, label])
                 })
                 .collect();
-            let icons: Vec<Value> = layout
-                .icons
-                .iter()
-                .map(|&(x, y, _)| serde_json::json!([x as i32, y as i32]))
-                .collect();
+            let (sx, sy, sw) = layout.resolution;
             return Ok(serde_json::json!({
                 "gui": [gui.scale, gui.size[0], gui.size[1]],
-                "pause": {"buttons": buttons, "icons": icons},
+                "pause": {
+                    "buttons": buttons,
+                    "resolution": [sx as i32, sy as i32, sw as i32],
+                },
             }));
         }
         // Chat (`InBedChatScreen`) and the command block edit screens: each

@@ -1848,6 +1848,11 @@ pub(crate) enum Act {
     /// A button of the Mods page's game with native mods.
     NativeGame(crate::mod_list::NativeGameAct),
     OpenCatalog(CatalogShelf),
+    /// Enhanced A3: the four community icons moved from the pause menu to in-world Options.
+    ReportBugs,
+    SendFeedback,
+    OpenFriends,
+    OpenSocial,
     /// The creative screen with the inventory beside it, or as the game draws it.
     BedrockInventory,
     /// The touch layout editor (phones).
@@ -2039,6 +2044,11 @@ pub enum Event {
     AccessibilityHelp,
     /// Android: a page's Catalog button (game/mod_catalog.rs).
     OpenCatalog(CatalogShelf),
+    /// Enhanced A3: a community icon in in-world Options.
+    ReportBugs,
+    SendFeedback,
+    OpenFriends,
+    OpenSocial,
     /// Sunrise Settings opened (its Shaders page lists the packs): list `shaderpacks/` into
     /// `shader_packs`.
     ListShaderPacks,
@@ -2174,6 +2184,8 @@ pub struct OptionsUi {
     /// (`update_pack_infos`) differs from the settings'.
     pack_reselected: bool,
     pub in_world: bool,
+    /// Enhanced A3: the Play with Friends icon is shown in in-world Options.
+    pub friends_available: bool,
     /// AccessibilityOptionsScreen: the loaded world's experimental feature.
     pub minecart_improvements: bool,
     /// Scroll the selected language into the middle on the next layout.
@@ -2314,6 +2326,7 @@ impl Default for OptionsUi {
             pack_focus: Instant::now(),
             pack_reselected: false,
             in_world: false,
+            friends_available: false,
             minecart_improvements: false,
             center_language: false,
             output: crate::gfx::EffectiveOutput::NONE,
@@ -2501,6 +2514,10 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
         Act::Cycle(opt) => Some(opt.tooltip_key(s)),
         Act::Push(Page::Language) => Some("options.language.tooltip".into()),
         Act::Push(Page::Accessibility) => Some("options.accessibility.tooltip".into()),
+        Act::ReportBugs => Some("menu.reportBugs".into()),
+        Act::SendFeedback => Some("menu.sendFeedback".into()),
+        Act::OpenFriends => Some("sunrise.friends.title".into()),
+        Act::OpenSocial => Some("menu.playerReporting".into()),
         // A toggle, choice or colour shows its tooltip as a range's slider does.
         Act::NativeSetting(i, j) => s
             .mods
@@ -4698,6 +4715,10 @@ impl OptionsUi {
                         }
                         Act::NativeGame(act) => events.push(Event::NativeGame(*act)),
                         Act::OpenCatalog(shelf) => events.push(Event::OpenCatalog(*shelf)),
+                        Act::ReportBugs => events.push(Event::ReportBugs),
+                        Act::SendFeedback => events.push(Event::SendFeedback),
+                        Act::OpenFriends => events.push(Event::OpenFriends),
+                        Act::OpenSocial => events.push(Event::OpenSocial),
                         Act::CustomButtons => {
                             self.push(Page::CustomButtons);
                             events.push(Event::OpenCustomButtons);
@@ -6195,6 +6216,10 @@ impl OptionsUi {
                         }
                         Act::NativeGame(act) => events.push(Event::NativeGame(act)),
                         Act::OpenCatalog(shelf) => events.push(Event::OpenCatalog(shelf)),
+                        Act::ReportBugs => events.push(Event::ReportBugs),
+                        Act::SendFeedback => events.push(Event::SendFeedback),
+                        Act::OpenFriends => events.push(Event::OpenFriends),
+                        Act::OpenSocial => events.push(Event::OpenSocial),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
