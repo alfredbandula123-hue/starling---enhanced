@@ -366,6 +366,9 @@ impl crate::game::ClientGame<'_> {
                     self.mod_browser_text(Some(text), false)
                 }
                 Screen::Creative => self.creative_search_edit(Some(text)),
+                Screen::Inventory if self.client.inventory_quick_controls.overlay_open() => {
+                    self.quick_controls_type(text)
+                }
                 Screen::Inventory if self.recipe_search_focused() => {
                     self.recipe_text(Some(text), false)
                 }

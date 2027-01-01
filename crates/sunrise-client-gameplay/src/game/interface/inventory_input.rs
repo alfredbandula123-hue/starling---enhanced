@@ -21,6 +21,9 @@ impl crate::game::ClientGame<'_> {
         raw: KeyCode,
         shortcut: Option<sunrise_client::clipboard::EditShortcut>,
     ) -> Result<bool> {
+        if self.client.screen == Screen::Inventory && self.quick_controls_key(raw) {
+            return Ok(true);
+        }
         let creative = self.client.screen == Screen::Creative;
         let search = creative && self.client.creative_screen.0.tab().search;
         self.client.creative_ignore_text = false;
@@ -216,6 +219,18 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn inventory_press(&mut self, right: bool) -> bool {
         use sunrise_client::container_screen::Target;
         use sunrise_sim::menu::Input;
+        let quick_size = self
+            .client
+            .renderer
+            .0
+            .as_ref()
+            .map(|r| [r.config.width, r.config.height]);
+        if let Some(size) = quick_size {
+            let batch = self.interface_batch(size);
+            if self.inventory_quick_controls_click(&batch, right) {
+                return true;
+            }
+        }
         if self.mod_browser_press(right) {
             return true;
         }
@@ -355,6 +370,9 @@ impl crate::game::ClientGame<'_> {
     }
     /// Mouse movement while a quick craft drag is running.
     pub(in crate::game::client_side) fn inventory_drag_move(&mut self) -> bool {
+        if self.client.inventory_quick_controls.overlay_open() {
+            return true;
+        }
         let Some((ty, slots)) = self.client.inv_drag.clone() else {
             return self.common.carried.is_some() || self.inventory_target().0.is_some();
         };
@@ -516,6 +534,9 @@ impl crate::game::ClientGame<'_> {
     /// only for an early swallowed release.
     pub(in crate::game::client_side) fn inventory_mouse_release(&mut self, right: bool) -> bool {
         use sunrise_client::container_screen::{Release, Target};
+        if self.client.inventory_quick_controls.overlay_open() {
+            return true;
+        }
         if self.creative_catalog_release(right) {
             return true;
         }

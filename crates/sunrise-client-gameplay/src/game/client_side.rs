@@ -265,8 +265,12 @@ pub mod integrated_client;
 #[path = "items/interactions.rs"]
 pub(in crate::game) mod interactions;
 #[cfg(feature = "client")]
+#[cfg(feature = "client")]
 #[path = "interface/inventory_input.rs"]
 pub mod inventory_input;
+#[cfg(feature = "client")]
+#[path = "interface/inventory_quick_controls.rs"]
+pub(in crate::game) mod inventory_quick_controls;
 #[path = "interface/item_draw.rs"]
 pub mod item_draw;
 #[cfg(feature = "client")]
@@ -1843,6 +1847,10 @@ pub struct ClientState {
     pub a3_dashboard: bool,
     /// Enhanced A3: the pause menu's quick resolution slider is being dragged.
     pub pause_resolution_drag: bool,
+    /// Enhanced A3: player-created Survival inventory Quick Control buttons.
+    #[allow(private_interfaces)]
+    pub(in crate::game) inventory_quick_controls:
+        inventory_quick_controls::InventoryQuickControlsUi,
     /// Enhanced A3: Play with Friends opened from Options returns to Options.
     pub friends_from_options: bool,
     pub pause_focus: Option<u8>,
@@ -2462,6 +2470,7 @@ impl ClientState {
             pause_menu: true,
             a3_dashboard: false,
             pause_resolution_drag: false,
+            inventory_quick_controls: Default::default(),
             friends_from_options: false,
             pause_focus: None,
             death_focus: None,

@@ -1797,6 +1797,9 @@ impl crate::game::ClientGame<'_> {
         new_instance: bool,
         before: impl FnOnce(&mut Self, Option<Screen>),
     ) {
+        if screen != Screen::Inventory {
+            self.reset_inventory_quick_controls_overlay();
+        }
         let opening_native =
             screen == Screen::Inventory && self.active_native_screen().is_some_and(|s| !s.shown);
         let new_menu_gen = (screen == Screen::Inventory)

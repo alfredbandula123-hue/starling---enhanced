@@ -140,6 +140,56 @@ fn pause_extra_rows(links: bool, additions: bool, rows: &[(&'static str, u8)]) -
     u8::from(links || additions) + rows.len() as u8
 }
 
+/// Enhanced A3: saved player-created presets shown as quick buttons on the
+/// pause menu's left side. The protected Default preset is not player-created,
+/// and at most ten buttons are shown.
+fn pause_presets_from(
+    list: &[sunrise_client::android_controls::PresetMeta],
+) -> Vec<sunrise_client::android_controls::PresetMeta> {
+    list.iter()
+        .filter(|preset| !preset.is_default)
+        .take(10)
+        .cloned()
+        .collect()
+}
+
+/// Enhanced A3: (x, y, width, height) for each pause preset button. The column
+/// stays left of the pause grid and long names are clipped inside it.
+fn pause_preset_rects(w: f32, h: f32, count: usize) -> Vec<[f32; 4]> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let grid_x = ((w - 212.0) * 0.5).floor();
+    let pw = (grid_x - 8.0).clamp(0.0, 120.0);
+    if pw < 32.0 {
+        return Vec::new();
+    }
+    let rows = count.min(10);
+    let gap = 2.0;
+    let gaps = rows.saturating_sub(1) as f32 * gap;
+    // Shorter landscape screens get slightly shorter rows so all ten fit.
+    let row_h = ((h - 8.0 - gaps) / rows as f32).clamp(10.0, 18.0);
+    let total = rows as f32 * row_h + gaps;
+    let y0 = ((h - total) * 0.5).max(1.0);
+    (0..rows)
+        .map(|i| [4.0, y0 + i as f32 * (row_h + gap), pw, row_h])
+        .collect()
+}
+
+fn pause_preset_label(atlas: &sunrise_client::hud::HudAtlas, text: &str, width: f32) -> String {
+    let count = text.chars().count();
+    let fit = atlas.font.fit(text, width.max(8.0));
+    if fit >= count {
+        return text.to_owned();
+    }
+    if fit <= 2 {
+        return text.chars().take(fit).collect();
+    }
+    let mut out: String = text.chars().take(fit.saturating_sub(2)).collect();
+    out.push_str("..");
+    out
+}
+
 /// PauseScreen buttons: (x, y, width, label key, action id, active).
 /// `links`: the `minecraft:server_links` dialog's button, which
 /// `PauseScreen.getCustomAdditions` falls back to when `pause_screen_additions`
@@ -333,9 +383,84 @@ impl crate::game::ClientGame<'_> {
             && old.additions == self.pause_screen_additions().is_some()
             && self.pause_rows().eq(old.rows.iter().copied())
     }
+    /// Enhanced A3: the control system whose saved presets the pause menu offers.
+    fn pause_preset_style(&self) -> sunrise_client::android_controls::ControlStyle {
+        #[cfg(target_os = "android")]
+        {
+            self.client.mobile.controls.settings.control_style
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.client.settings.touch.control_style
+        }
+    }
+
+    /// Enhanced A3: the active preset id for the pause menu's highlight.
+    fn pause_active_preset(&self, style: sunrise_client::android_controls::ControlStyle) -> String {
+        #[cfg(target_os = "android")]
+        {
+            self.client
+                .mobile
+                .controls
+                .settings
+                .active_preset_for(style)
+                .to_owned()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.client
+                .settings
+                .touch
+                .active_preset_for(style)
+                .to_owned()
+        }
+    }
+
+    /// Enhanced A3: reloads/returns the saved player presets for the pause
+    /// menu's quick buttons. On Android the Control Hub's cache is reused.
+    fn pause_preset_list(&mut self) -> Vec<sunrise_client::android_controls::PresetMeta> {
+        let style = self.pause_preset_style();
+        #[cfg(target_os = "android")]
+        {
+            self.client.mobile.ui.ensure_presets_cache(style);
+            pause_presets_from(&self.client.mobile.ui.cached_presets)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            pause_presets_from(&sunrise_client::android_controls::Settings::list_presets(
+                std::path::Path::new("."),
+                style,
+            ))
+        }
+    }
+
+    /// Enhanced A3: activates the actual saved control preset selected from the
+    /// pause menu, reusing the existing preset selection path.
+    fn activate_pause_control_preset(&mut self, id: &str) {
+        let style = self.pause_preset_style();
+        #[cfg(target_os = "android")]
+        {
+            self.client.mobile.controls.settings.select_preset(
+                std::path::Path::new("."),
+                style,
+                id,
+            );
+            self.client.mobile.ui.refresh_presets_cache(style);
+            self.client.settings.touch = self.client.mobile.controls.settings.clone();
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.client
+                .settings
+                .touch
+                .select_preset(std::path::Path::new("."), style, id);
+        }
+    }
+
     /// The pause menu's widgets for a `ScreenBuild` at `(w, h)`: the buttons
-    /// and the icon row. The build makes it once per open, resize and input
-    /// change; the drawing, the click hit test and the key focus list read it.
+    /// and the quick resolution slider. The build makes it once per open,
+    /// resize and input change; the drawing, the click hit test and the key
+    /// focus list read it.
     pub fn pause_layout(&self, w: f32, h: f32) -> PauseLayout {
         self.pause_layout_for(&self.pause_inputs(), w, h)
     }
@@ -379,6 +504,8 @@ impl crate::game::ClientGame<'_> {
             );
             return;
         }
+        let presets = self.pause_preset_list();
+        let preset_style = self.pause_preset_style();
         let atlas = &self.client.gui.atlas;
         let (w, h) = (batch.width, batch.height);
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
@@ -404,6 +531,28 @@ impl crate::game::ClientGame<'_> {
             }
         };
         let mut tooltip = None;
+        // Enhanced A3: saved control presets as quick buttons on the left.
+        let preset_rects = pause_preset_rects(w, h, presets.len());
+        let active_preset = self.pause_active_preset(preset_style);
+        for (preset, rect) in presets.iter().zip(preset_rects.iter()) {
+            let hover = ui::hovered(self.client.cursor, rect[0], rect[1], rect[2], rect[3]);
+            let selected = preset.id == active_preset;
+            let label = pause_preset_label(atlas, &preset.name, rect[2] - 8.0);
+            ui::button(
+                batch,
+                atlas,
+                rect[0],
+                rect[1],
+                rect[2],
+                rect[3],
+                &Text::literal(label),
+                true,
+                hover || selected,
+            );
+            if hover {
+                tooltip = Some(Text::literal(preset.name.clone()));
+            }
+        }
         let draw_pause_button =
             |batch: &mut HudBatch,
              tooltip: &mut Option<Text>,
@@ -682,6 +831,9 @@ impl crate::game::ClientGame<'_> {
             let b = self.interface_batch(size);
             (b.width, b.height)
         };
+        // Enhanced A3: saved control preset quick buttons on the left.
+        let presets = self.pause_preset_list();
+        let preset_rects = pause_preset_rects(w, h, presets.len());
         let fallback;
         let layout = match self.built_pause(w, h) {
             Some(layout) => layout,
@@ -698,6 +850,14 @@ impl crate::game::ClientGame<'_> {
                 self.play_audio_button_click();
             }
             return Ok(true);
+        }
+        for (preset, rect) in presets.iter().zip(preset_rects.iter()) {
+            if ui::hovered(self.client.cursor, rect[0], rect[1], rect[2], rect[3]) {
+                self.client.pause_focus = None;
+                self.play_audio_button_click();
+                self.activate_pause_control_preset(&preset.id);
+                return Ok(true);
+            }
         }
         let (sx, sy, sw) = layout.resolution;
         if ui::hovered(self.client.cursor, sx, sy, sw, 20.0) {
@@ -1311,8 +1471,9 @@ impl crate::game::ClientGame<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ADDED_PAGES, Screen, ScreenClientExt as _, death_buttons, pause_buttons,
-        pause_resolution_from_slider, pause_resolution_slider, pause_resolution_value,
+        ADDED_PAGES, Screen, ScreenClientExt as _, death_buttons, pause_buttons, pause_preset_rects,
+        pause_presets_from, pause_resolution_from_slider, pause_resolution_slider,
+        pause_resolution_value,
     };
 
     #[test]
@@ -1390,6 +1551,42 @@ mod tests {
         ] {
             assert!(screen.is_pause_screen(), "{}", screen.id());
         }
+    }
+
+    #[test]
+    fn pause_presets_show_only_saved_user_presets_up_to_ten_and_stay_left_of_grid() {
+        use sunrise_client::android_controls::{ControlStyle, PresetMeta};
+        let meta = |id: &str, name: &str, is_default: bool| PresetMeta {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            system: ControlStyle::Mcpe,
+            is_default,
+        };
+        let default = meta("default", "Default", true);
+        assert!(pause_presets_from(&[default.clone()]).is_empty());
+        let one = meta("one", "One", false);
+        assert_eq!(pause_presets_from(&[default.clone(), one.clone()]).len(), 1);
+        let mut all = vec![default];
+        all.extend((1..=12).map(|i| meta(&format!("p{i}"), &format!("Preset {i}"), false)));
+        let shown = pause_presets_from(&all);
+        assert_eq!(shown.len(), 10);
+        assert!(shown.iter().all(|p| !p.is_default));
+        assert_eq!(shown[0].name, "Preset 1");
+        assert_eq!(shown[9].name, "Preset 10");
+        assert!(pause_preset_rects(427.0, 240.0, 0).is_empty());
+        let rects = pause_preset_rects(427.0, 240.0, 10);
+        assert_eq!(rects.len(), 10);
+        let grid_x: f32 = ((427.0_f32 - 212.0) * 0.5).floor();
+        assert!(
+            rects.iter().all(|r| r[0] >= 4.0
+                && r[0] + r[2] <= grid_x
+                && r[1] >= 0.0
+                && r[1] + r[3] <= 240.0)
+        );
+        let narrow = pause_preset_rects(320.0, 240.0, 10);
+        let narrow_grid: f32 = ((320.0_f32 - 212.0) * 0.5).floor();
+        assert!(narrow.iter().all(|r| r[0] + r[2] <= narrow_grid));
     }
 
     #[test]

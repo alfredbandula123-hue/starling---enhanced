@@ -535,6 +535,8 @@ impl crate::game::ClientGame<'_> {
             t.location.y as f32 / h.max(1) as f32,
         ];
         if self.client.mobile.controls.editor.is_some() {
+            let before_id = self.client.mobile.controls.settings.preset_id.clone();
+            let before_name = self.client.mobile.controls.settings.preset_name.clone();
             sunrise_client::android_control_ui::touch_hud_editor(
                 &mut self.client.mobile.controls,
                 &mut b,
@@ -545,6 +547,12 @@ impl crate::game::ClientGame<'_> {
                 matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
             );
             self.client.settings.touch = self.client.mobile.controls.settings.clone();
+            if self.client.mobile.controls.settings.preset_id != before_id
+                || self.client.mobile.controls.settings.preset_name != before_name
+            {
+                let style = self.client.mobile.controls.settings.control_style;
+                self.client.mobile.ui.refresh_presets_cache(style);
+            }
             self.mobile_click_feedback();
             return;
         }
@@ -806,6 +814,15 @@ impl crate::game::ClientGame<'_> {
             } else {
                 &dlg.name_input
             });
+        } else if self.client.inventory_quick_controls.name_focused {
+            let name = self
+                .client
+                .inventory_quick_controls
+                .editing
+                .as_ref()
+                .map(|d| d.name.clone())
+                .unwrap_or_default();
+            mobile_platform::show(&name);
         } else {
             self.touch_request_keyboard();
         }
@@ -833,6 +850,9 @@ impl crate::game::ClientGame<'_> {
         if let Some(ed) = &mut self.client.mobile.controls.editor
             && std::mem::take(&mut ed.keyboard_request)
         {
+            self.android_show_keyboard();
+        }
+        if self.quick_controls_keyboard_requested() {
             self.android_show_keyboard();
         }
         for out in mobile_platform::poll() {
@@ -2184,6 +2204,12 @@ impl crate::game::ClientGame<'_> {
     /// Both naming dialogs (the editor's save-as and the hub's copy) type here
     /// instead of showing a keyboard inside the dialog.
     fn android_preset_typing(&mut self, out: &Output) -> bool {
+        if self.quick_controls_android_output(out) {
+            if sunrise_client::android_control_ui::output_dismisses(out) {
+                mobile_platform::hide();
+            }
+            return true;
+        }
         if self.android_label_typing(out) {
             if sunrise_client::android_control_ui::output_dismisses(out) {
                 mobile_platform::hide();

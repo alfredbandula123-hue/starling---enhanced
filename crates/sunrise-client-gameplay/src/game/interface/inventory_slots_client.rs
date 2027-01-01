@@ -260,6 +260,7 @@ impl crate::game::ClientGame<'_> {
         };
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
+        self.draw_inventory_quick_controls(batch, ox, oy);
         if let Some(lines) = book_tip {
             self.draw_tooltip_lines(batch, &lines, self.client.cursor.0, self.client.cursor.1);
         }
