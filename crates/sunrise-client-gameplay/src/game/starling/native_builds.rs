@@ -740,6 +740,41 @@ fn github_text(agent: &ureq::Agent, url: &str) -> Result<Option<String>, String>
     }
 }
 
+/// Why the store can not serve these mods on this build and ABI. Keeps an
+/// unsupported ABI apart from a missing base for this exact game build, which
+/// is the usual reason after a new commit: the loader accepts a library only
+/// for the build commit it names.
+fn store_unavailable(own: &str, abi: &str, builds: &[store::Build]) -> String {
+    let abi_known = builds.iter().any(|b| b.abis.contains_key(abi));
+    if !abi_known {
+        return format!(
+            "The mod store does not build libraries for {abi} yet, so this architecture is \
+             unsupported there. Use an arm64-v8a build for native mods."
+        );
+    }
+    if builds
+        .iter()
+        .any(|b| b.build == own && b.abis.contains_key(abi))
+    {
+        return format!(
+            "The mod store has this build ({}, {abi}) but none of the requested mods has a \
+             library for it yet. Tap Compile to ask for a build.",
+            &own[..own.len().min(10)]
+        );
+    }
+    let newest = builds
+        .iter()
+        .find(|b| b.abis.contains_key(abi))
+        .map(|b| &b.build[..b.build.len().min(10)])
+        .unwrap_or("none");
+    format!(
+        "The mod store has no library base for this game build ({}, {abi}). Libraries are \
+         built for one exact commit; the newest {abi} base is {newest}. Install the APK \
+         built from a commit the store has a base for, or wait for a base for this build.",
+        &own[..own.len().min(10)]
+    )
+}
+
 /// What the store did with the mods on.
 enum FromStore {
     /// They play from the next start, from [`NATIVE_LIBS`].
@@ -828,11 +863,7 @@ fn compile_from_store(
     let own_row = builds.iter().find(|b| b.abis.contains_key(abi)).cloned();
     let (build, mut libraries) = if list.is_empty() {
         let Some(build) = own_row.clone() else {
-            return Ok(FromStore::NotHere(format!(
-                "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again in \
-                 a while.",
-                &own[..own.len().min(10)]
-            )));
+            return Ok(FromStore::NotHere(store_unavailable(&own, abi, &builds)));
         };
         (build, Vec::new())
     } else {
@@ -878,12 +909,8 @@ fn compile_from_store(
                         }
                     }
                 }
-                store::Plan::NoBuild => {
-                    return Ok(FromStore::NotHere(format!(
-                        "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again \
-                     in a while.",
-                        &own[..own.len().min(10)]
-                    )));
+                store::Plan::NoBuild | store::Plan::NoBuildForGame => {
+                    return Ok(FromStore::NotHere(store_unavailable(&own, abi, &builds)));
                 }
             }
         }

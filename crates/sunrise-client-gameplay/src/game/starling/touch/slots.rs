@@ -201,6 +201,16 @@ impl crate::game::ClientGame<'_> {
             self.client.touch.slots = SlotTouch::default();
             return false;
         }
+        // Enhanced A3: while an inventory Quick Control dialog, source picker or
+        // Look preview is open, the touch is the dialog's (the pointer turns it
+        // into the click the dialog reads). The Bedrock slot layer must not move
+        // stacks or turn the player behind it, or source slots could not be picked.
+        if self.client.inventory_quick_controls.overlay_open() {
+            self.client.touch.slots.down = None;
+            self.client.touch.slots.spread = None;
+            self.client.touch.slots.turning = None;
+            return false;
+        }
         if let Some((finger, last)) = self.client.touch.slots.turning
             && finger == t.id
         {

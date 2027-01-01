@@ -961,6 +961,12 @@ impl crate::game::ClientGame<'_> {
                 self.client.touch.pointer.prefer_scroll();
             } else if self.on_options_slider(p) {
                 self.client.touch.pointer.prefer_slider();
+            } else if self.client.screen == Screen::Paused
+                && self.client.pause_preset_ui.positioning
+            {
+                // Enhanced A3: in the Position editor the button and its corner
+                // handles drag in every direction, not only sideways.
+                self.client.touch.pointer.prefer_drag();
             }
         }
         let gui_scale =

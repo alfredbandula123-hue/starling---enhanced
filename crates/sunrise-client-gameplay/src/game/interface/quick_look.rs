@@ -16,7 +16,7 @@ const fn color(r: u8, g: u8, b: u8, a: u8) -> u32 {
 
 pub(in crate::game) const BG_PALETTE: [u32; 8] = [
     color(108, 108, 108, 255), // Minecraft grey
-    color(78, 82, 90, 220),    // Goy muted grey
+    color(78, 82, 90, 220),    // muted grey
     color(44, 48, 58, 235),    // dark slate
     color(92, 62, 54, 235),    // brown
     color(54, 82, 62, 235),    // green
@@ -49,6 +49,10 @@ pub(in crate::game) struct QuickLook {
     pub height: f32,
     /// Text scale (1.0 is the normal font size).
     pub text_size: f32,
+    /// Pause-screen position in GUI pixels. A negative value keeps the default
+    /// left-column place of that preset.
+    pub x: f32,
+    pub y: f32,
 }
 
 impl Default for QuickLook {
@@ -58,8 +62,10 @@ impl Default for QuickLook {
             bg: BG_PALETTE[1],
             border: BORDER_PALETTE[1],
             width: 110.0,
-            height: 18.0,
+            height: 20.0,
             text_size: 1.0,
+            x: -1.0,
+            y: -1.0,
         }
     }
 }
@@ -70,14 +76,14 @@ impl QuickLook {
             self.style = STYLE_MINECRAFT;
         }
         self.width = if self.width.is_finite() {
-            self.width.clamp(40.0, 220.0)
+            self.width.clamp(40.0, 260.0)
         } else {
             110.0
         };
         self.height = if self.height.is_finite() {
-            self.height.clamp(14.0, 40.0)
+            self.height.clamp(16.0, 60.0)
         } else {
-            18.0
+            20.0
         };
         self.text_size = if self.text_size.is_finite() {
             self.text_size.clamp(0.6, 1.8)
@@ -90,6 +96,28 @@ impl QuickLook {
         if self.border == 0 {
             self.border = BORDER_PALETTE[1];
         }
+        if !self.x.is_finite() || self.x < -1.0 {
+            self.x = -1.0;
+        }
+        if !self.y.is_finite() || self.y < -1.0 {
+            self.y = -1.0;
+        }
+    }
+
+    /// True when the player saved an explicit pause-screen position.
+    pub fn has_position(&self) -> bool {
+        self.x >= 0.0 && self.y >= 0.0
+    }
+
+    /// Keeps the button inside the screen and above the position-editor bar.
+    pub fn clamp_to_screen(&mut self, w: f32, h: f32, top: f32) {
+        self.sanitize();
+        let max_w = (w - 4.0).max(40.0);
+        let max_h = (h - top - 2.0).max(16.0);
+        self.width = self.width.min(max_w);
+        self.height = self.height.min(max_h);
+        self.x = self.x.clamp(2.0, (w - self.width - 2.0).max(2.0));
+        self.y = self.y.clamp(top, (h - self.height - 2.0).max(top));
     }
 }
 
@@ -167,7 +195,7 @@ pub(in crate::game) fn draw_quick_button(
             batch.fill(atlas, x + w - 2.0, y + 1.0, 1.0, h - 2.0, shade);
         }
         _ => {
-            // Goy Control style: wide flat muted plate with a dark outline.
+            // Flat muted plate with a dark outline.
             batch.fill(atlas, x, y, w, h, fill);
             let edge = if look.border == BORDER_PALETTE[1] {
                 outline_color(look.border, channel(look.border, 0).max(200))
@@ -215,45 +243,50 @@ pub(in crate::game) fn draw_quick_button(
     );
 }
 
+/// What the Look editor shows below the two color rows. Both are optional:
+/// the pause preset editor shows Position and Auto-close; the inventory Look
+/// preview shows only colors and the preview button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::game) struct LookEditorOptions {
+    pub position: bool,
+    pub auto_close: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::game) struct LookEditorLayout {
     pub modal: [f32; 4],
     pub preview: [f32; 4],
-    pub style_mc: [f32; 4],
-    pub style_goy: [f32; 4],
     pub bg: Vec<[f32; 4]>,
     pub border: Vec<[f32; 4]>,
-    pub w_minus: [f32; 4],
-    pub w_plus: [f32; 4],
-    pub h_minus: [f32; 4],
-    pub h_plus: [f32; 4],
-    pub t_minus: [f32; 4],
-    pub t_plus: [f32; 4],
+    pub position: Option<[f32; 4]>,
+    pub auto_close: Option<[f32; 4]>,
     pub save: [f32; 4],
     pub cancel: [f32; 4],
 }
 
-pub(in crate::game) fn look_editor_layout(w: f32, h: f32) -> LookEditorLayout {
-    let mw = (w - 12.0).clamp(260.0, 360.0);
-    let mh = (h - 8.0).clamp(188.0, 228.0);
+pub(in crate::game) fn look_editor_layout(
+    w: f32,
+    h: f32,
+    opts: LookEditorOptions,
+) -> LookEditorLayout {
+    let options = usize::from(opts.position) + usize::from(opts.auto_close);
+    let mw = (w - 12.0).clamp(250.0, 340.0);
+    let option_h: f32 = if options > 0 { 24.0 } else { 0.0 };
+    let mh = (136.0 + option_h).min((h - 8.0).max(120.0)).max(136.0);
     let mx = ((w - mw) * 0.5).floor();
-    let my = ((h - mh) * 0.5).floor();
+    let my = ((h - mh) * 0.5).floor().max(2.0);
     let field_x = mx + 8.0;
     let field_w = (mw - 16.0).max(60.0);
     let gap = 4.0;
     let half_w = ((field_w - gap) * 0.5).max(20.0);
-    let y0 = my + 24.0;
-    let preview = [field_x, y0, field_w, 22.0];
-    let style_y = y0 + 27.0;
-    let style_mc = [field_x, style_y, half_w, 18.0];
-    let style_goy = [field_x + half_w + gap, style_y, half_w, 18.0];
-    // Two rows of palette swatches, eight each.
+    let y0 = my + 22.0;
+    let preview = [field_x, y0, field_w, 24.0];
     let sw = 16.0;
     let sw_gap = ((field_w - BG_PALETTE.len() as f32 * sw)
         / (BG_PALETTE.len().saturating_sub(1) as f32))
         .clamp(2.0, 8.0);
-    let bg_y = style_y + 24.0;
-    let border_y = bg_y + 22.0;
+    let bg_y = y0 + 29.0;
+    let border_y = bg_y + 20.0;
     let palette = |y: f32| -> Vec<[f32; 4]> {
         (0..BG_PALETTE.len())
             .map(|i| [field_x + i as f32 * (sw + sw_gap), y, sw, 14.0])
@@ -261,30 +294,24 @@ pub(in crate::game) fn look_editor_layout(w: f32, h: f32) -> LookEditorLayout {
     };
     let bg = palette(bg_y);
     let border = palette(border_y);
-    let tweak_y = border_y + 20.0;
-    let third = ((field_w - gap * 2.0) / 3.0).floor().max(20.0);
-    let tweak = |k: usize| -> [f32; 4] {
-        let x = field_x + k as f32 * (third + gap);
-        [x, tweak_y, (third - 24.0).max(12.0), 18.0]
+    let option_y = border_y + 20.0;
+    let (position, auto_close) = match (opts.position, opts.auto_close) {
+        (true, true) => (
+            Some([field_x, option_y, half_w, 18.0]),
+            Some([field_x + half_w + gap, option_y, half_w, 18.0]),
+        ),
+        (true, false) => (Some([field_x, option_y, field_w, 18.0]), None),
+        (false, true) => (None, Some([field_x, option_y, field_w, 18.0])),
+        (false, false) => (None, None),
     };
-    let plus = |k: usize| -> [f32; 4] {
-        let x = field_x + k as f32 * (third + gap);
-        [x + third - 22.0, tweak_y, 22.0, 18.0]
-    };
-    let bottom = my + mh - 24.0;
+    let bottom = my + mh - 23.0;
     LookEditorLayout {
         modal: [mx, my, mw, mh],
         preview,
-        style_mc,
-        style_goy,
         bg,
         border,
-        w_minus: tweak(0),
-        w_plus: plus(0),
-        h_minus: tweak(1),
-        h_plus: plus(1),
-        t_minus: tweak(2),
-        t_plus: plus(2),
+        position,
+        auto_close,
         save: [field_x, bottom, half_w, 18.0],
         cancel: [field_x + half_w + gap, bottom, half_w, 18.0],
     }
@@ -292,12 +319,10 @@ pub(in crate::game) fn look_editor_layout(w: f32, h: f32) -> LookEditorLayout {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::game) enum LookAction {
-    Style(u8),
     Background(usize),
     Border(usize),
-    Width(f32),
-    Height(f32),
-    TextSize(f32),
+    Position,
+    ToggleAutoClose,
     Save,
     Cancel,
 }
@@ -310,12 +335,6 @@ pub(in crate::game) fn look_editor_click(
     layout: &LookEditorLayout,
     cursor: (f32, f32),
 ) -> Option<LookAction> {
-    if inside(cursor, layout.style_mc) {
-        return Some(LookAction::Style(STYLE_MINECRAFT));
-    }
-    if inside(cursor, layout.style_goy) {
-        return Some(LookAction::Style(STYLE_GOY));
-    }
     for (i, rect) in layout.bg.iter().enumerate() {
         if inside(cursor, *rect) {
             return Some(LookAction::Background(i));
@@ -326,23 +345,11 @@ pub(in crate::game) fn look_editor_click(
             return Some(LookAction::Border(i));
         }
     }
-    if inside(cursor, layout.w_minus) {
-        return Some(LookAction::Width(-8.0));
+    if layout.position.is_some_and(|rect| inside(cursor, rect)) {
+        return Some(LookAction::Position);
     }
-    if inside(cursor, layout.w_plus) {
-        return Some(LookAction::Width(8.0));
-    }
-    if inside(cursor, layout.h_minus) {
-        return Some(LookAction::Height(-2.0));
-    }
-    if inside(cursor, layout.h_plus) {
-        return Some(LookAction::Height(2.0));
-    }
-    if inside(cursor, layout.t_minus) {
-        return Some(LookAction::TextSize(-0.1));
-    }
-    if inside(cursor, layout.t_plus) {
-        return Some(LookAction::TextSize(0.1));
+    if layout.auto_close.is_some_and(|rect| inside(cursor, rect)) {
+        return Some(LookAction::ToggleAutoClose);
     }
     if inside(cursor, layout.save) {
         return Some(LookAction::Save);
@@ -355,7 +362,6 @@ pub(in crate::game) fn look_editor_click(
 
 pub(in crate::game) fn apply_look_action(draft: &mut QuickLook, action: LookAction) -> bool {
     match action {
-        LookAction::Style(style) => draft.style = style,
         LookAction::Background(index) => {
             if let Some(c) = BG_PALETTE.get(index) {
                 draft.bg = *c;
@@ -366,14 +372,12 @@ pub(in crate::game) fn apply_look_action(draft: &mut QuickLook, action: LookActi
                 draft.border = *c;
             }
         }
-        LookAction::Width(delta) => draft.width += delta,
-        LookAction::Height(delta) => draft.height += delta,
-        LookAction::TextSize(delta) => draft.text_size = (draft.text_size + delta).clamp(0.6, 1.8),
         LookAction::Save => {
             draft.sanitize();
             return true;
         }
         LookAction::Cancel => return true,
+        LookAction::Position | LookAction::ToggleAutoClose => return false,
     }
     draft.sanitize();
     false
@@ -383,9 +387,11 @@ pub(in crate::game) fn draw_look_editor(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
     layout: &LookEditorLayout,
+    opts: LookEditorOptions,
     draft: QuickLook,
     title: &str,
     preview_label: &str,
+    auto_close: bool,
     cursor: (f32, f32),
 ) {
     use sunrise_client::ui;
@@ -423,32 +429,7 @@ pub(in crate::game) fn draw_look_editor(
     );
     let p = layout.preview;
     let label = fit(preview_label, p[2] - 8.0);
-    draw_quick_button(batch, atlas, p, &label, draft, true, false);
-    let style_button = |batch: &mut HudBatch, rect: [f32; 4], text: &str, on: bool| {
-        ui::button(
-            batch,
-            atlas,
-            rect[0],
-            rect[1],
-            rect[2],
-            rect[3],
-            &Text::literal(text),
-            true,
-            on || inside(cursor, rect),
-        );
-    };
-    style_button(
-        batch,
-        layout.style_mc,
-        &lang::tr("a3.look.minecraft", &[]),
-        draft.style == STYLE_MINECRAFT,
-    );
-    style_button(
-        batch,
-        layout.style_goy,
-        &lang::tr("a3.look.goy", &[]),
-        draft.style == STYLE_GOY,
-    );
+    draw_quick_button(batch, atlas, p, &label, draft, false, false);
     for (i, rect) in layout.bg.iter().enumerate() {
         let selected = draft.bg == BG_PALETTE[i];
         let c = BG_PALETTE[i];
@@ -487,45 +468,45 @@ pub(in crate::game) fn draw_look_editor(
         batch.fill(atlas, rect[0], rect[1], rect[2], 1.0, edge);
         batch.fill(atlas, rect[0], rect[1] + rect[3] - 1.0, rect[2], 1.0, edge);
     }
-    let tweak =
-        |batch: &mut HudBatch, minus: [f32; 4], plus: [f32; 4], value: f32, suffix: &str| {
-            ui::button(
-                batch,
-                atlas,
-                minus[0],
-                minus[1],
-                minus[2],
-                minus[3],
-                &Text::literal("-"),
-                true,
-                inside(cursor, minus),
-            );
-            ui::button(
-                batch,
-                atlas,
-                plus[0],
-                plus[1],
-                plus[2],
-                plus[3],
-                &Text::literal("+"),
-                true,
-                inside(cursor, plus),
-            );
-            let text = format!("{:.0}{suffix}", (value * 100.0).round() / 100.0);
-            let text = fit(&text, (plus[0] - minus[0] - minus[2] - 2.0).max(8.0));
-            let tw = atlas.font.width_text(&Text::literal(text.as_str()));
-            batch.text(
-                atlas,
-                &text,
-                minus[0] + minus[2] + ((plus[0] - minus[0] - minus[2] - tw) * 0.5).max(0.0),
-                minus[1] + 5.0,
-                rgba(240, 242, 248, 255),
-                false,
-            );
-        };
-    tweak(batch, layout.w_minus, layout.w_plus, draft.width, "");
-    tweak(batch, layout.h_minus, layout.h_plus, draft.height, "");
-    tweak(batch, layout.t_minus, layout.t_plus, draft.text_size, "x");
+    if opts.position
+        && let Some(rect) = layout.position
+    {
+        ui::button(
+            batch,
+            atlas,
+            rect[0],
+            rect[1],
+            rect[2],
+            rect[3],
+            &Text::translate("a3.look.position", &[]),
+            true,
+            inside(cursor, rect),
+        );
+    }
+    if opts.auto_close
+        && let Some(rect) = layout.auto_close
+    {
+        let label = format!(
+            "{}: {}",
+            lang::tr("a3.quick_controls.auto_close", &[]),
+            if auto_close {
+                lang::tr("a3.quick_controls.on", &[])
+            } else {
+                lang::tr("a3.quick_controls.off", &[])
+            }
+        );
+        ui::button(
+            batch,
+            atlas,
+            rect[0],
+            rect[1],
+            rect[2],
+            rect[3],
+            &Text::literal(fit(&label, rect[2] - 6.0)),
+            true,
+            inside(cursor, rect),
+        );
+    }
     ui::button(
         batch,
         atlas,

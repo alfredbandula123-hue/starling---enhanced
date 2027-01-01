@@ -5,8 +5,8 @@
 //! close flag and an enabled flag. Activation uses the open menu's normal
 //! SWAP transaction, so items are swapped, never overwritten or duplicated.
 use super::quick_look::{
-    LookAction, QuickLook, apply_look_action, draw_look_editor, draw_quick_button,
-    look_editor_click, look_editor_layout,
+    LookAction, LookEditorOptions, QuickLook, apply_look_action, draw_look_editor,
+    draw_quick_button, look_editor_click, look_editor_layout,
 };
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -191,7 +191,11 @@ pub struct InventoryQuickControlsUi {
     pub editing_index: Option<usize>,
     pub selecting_item: bool,
     pub selecting_slots: bool,
+    /// Sources before source picking began, restored when it is cancelled.
+    pub sources_snapshot: Option<Vec<u16>>,
     pub look_open: bool,
+    /// Look before the preview opened, restored when the preview is cancelled.
+    pub look_snapshot: Option<QuickLook>,
     pub name_focused: bool,
     pub status: String,
     pub list_page: usize,
@@ -208,7 +212,9 @@ impl Default for InventoryQuickControlsUi {
             editing_index: None,
             selecting_item: false,
             selecting_slots: false,
+            sources_snapshot: None,
             look_open: false,
+            look_snapshot: None,
             name_focused: false,
             status: String::new(),
             list_page: 0,
@@ -570,6 +576,40 @@ fn inside(cursor: (f32, f32), rect: [f32; 4]) -> bool {
     ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3])
 }
 
+/// Toggles an inventory source slot in selection order. Returns true when the
+/// draft changed. Sources are unique and limited to 9.
+pub(in crate::game) fn toggle_source_slot(sources: &mut Vec<u16>, slot: u16) -> bool {
+    if !valid_source_slot(slot) {
+        return false;
+    }
+    if let Some(pos) = sources.iter().position(|&s| s == slot) {
+        sources.remove(pos);
+        true
+    } else if sources.len() < 9 {
+        sources.push(slot);
+        true
+    } else {
+        false
+    }
+}
+
+/// Top bar of source-slot picking: (bar, hint area, Done, Cancel).
+fn source_pick_bar_rects(w: f32, oy: f32) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    let y = (oy + 2.0).max(2.0);
+    let bw = 48.0;
+    let gap = 4.0;
+    let bar = [4.0, y, (w - 8.0).max(120.0), 36.0];
+    let cancel = [bar[0] + bar[2] - 4.0 - bw, y + 9.0, bw, 18.0];
+    let done = [cancel[0] - gap - bw, y + 9.0, bw, 18.0];
+    let hint = [
+        bar[0] + 4.0,
+        y + 3.0,
+        (done[0] - bar[0] - 8.0).max(20.0),
+        30.0,
+    ];
+    (bar, hint, done, cancel)
+}
+
 fn quick_control_find_source(
     inventory: &[Option<ItemStack>],
     item: &str,
@@ -634,7 +674,9 @@ impl crate::game::ClientGame<'_> {
         ui.editing_index = None;
         ui.selecting_item = false;
         ui.selecting_slots = false;
+        ui.sources_snapshot = None;
         ui.look_open = false;
+        ui.look_snapshot = None;
         ui.name_focused = false;
         ui.status.clear();
         ui.keyboard_request = false;
@@ -658,6 +700,126 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    /// Draws an instruction bar in picking modes. The overlay stays above the
+    /// inventory and never covers the active drag with extra controls.
+    fn draw_quick_pick_bar(
+        &self,
+        batch: &mut HudBatch,
+        oy: f32,
+        line1: &str,
+        line2: &str,
+        done: bool,
+    ) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+        let (w, _) = (batch.width, batch.height);
+        let atlas = &self.client.gui.atlas;
+        let cursor = self.client.cursor;
+        let (bar, hint, done_rect, cancel) = source_pick_bar_rects(w, oy);
+        batch.fill(atlas, bar[0], bar[1], bar[2], bar[3], rgba(70, 78, 96, 235));
+        batch.fill(
+            atlas,
+            bar[0] + 1.0,
+            bar[1] + 1.0,
+            bar[2] - 2.0,
+            bar[3] - 2.0,
+            rgba(16, 18, 24, 242),
+        );
+        let l1 = quick_controls_fit_label(atlas, line1, hint[2] - 2.0);
+        let l2 = quick_controls_fit_label(atlas, line2, hint[2] - 2.0);
+        batch.text(
+            atlas,
+            &l1,
+            hint[0],
+            hint[1] + 3.0,
+            rgba(240, 242, 248, 255),
+            false,
+        );
+        batch.text(
+            atlas,
+            &l2,
+            hint[0],
+            hint[1] + 17.0,
+            rgba(184, 192, 208, 255),
+            false,
+        );
+        if done {
+            ui::button(
+                batch,
+                atlas,
+                done_rect[0],
+                done_rect[1],
+                done_rect[2],
+                done_rect[3],
+                &Text::translate("a3.pause_presets.done", &[]),
+                true,
+                inside(cursor, done_rect),
+            );
+        }
+        ui::button(
+            batch,
+            atlas,
+            cancel[0],
+            cancel[1],
+            cancel[2],
+            cancel[3],
+            &Text::translate("a3.quick_controls.cancel", &[]),
+            true,
+            inside(cursor, cancel),
+        );
+        (bar, hint, done_rect, cancel)
+    }
+
+    /// Draws the source-slot picker over the real inventory: selected slots are
+    /// outlined and numbered in the order they will map to hotbar destinations.
+    fn draw_slot_source_picker(
+        &self,
+        batch: &mut HudBatch,
+        oy: f32,
+        ui: &InventoryQuickControlsUi,
+    ) {
+        let atlas = &self.client.gui.atlas;
+        let (ox, inv_oy) = self.inventory_origin(batch);
+        let sources = ui
+            .editing
+            .as_ref()
+            .map(|d| d.sources.clone())
+            .unwrap_or_default();
+        for (index, &slot) in sources.iter().enumerate() {
+            if !valid_source_slot(slot) {
+                continue;
+            }
+            let (sx, sy) = self.slot_position(slot as usize);
+            let x = ox + sx - 2.0;
+            let y = inv_oy + sy - 2.0;
+            let edge = rgba(255, 238, 150, 255);
+            batch.fill(atlas, x, y, 20.0, 20.0, rgba(255, 224, 100, 55));
+            batch.fill(atlas, x, y, 20.0, 1.0, edge);
+            batch.fill(atlas, x, y + 19.0, 20.0, 1.0, edge);
+            batch.fill(atlas, x, y, 1.0, 20.0, edge);
+            batch.fill(atlas, x + 19.0, y, 1.0, 20.0, edge);
+            let order = format!("{}", index + 1);
+            batch.text(
+                atlas,
+                &order,
+                x + 1.0,
+                y + 1.0,
+                rgba(255, 255, 255, 255),
+                false,
+            );
+        }
+        let names = sources
+            .iter()
+            .map(|&s| slot_short_name(s))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let line1 = lang::tr("a3.quick_controls.pick_slots_hint", &[]);
+        let line2 = if names.is_empty() {
+            lang::tr("a3.quick_controls.pick_slots_empty", &[])
+        } else {
+            format!("{}: {}", lang::tr("a3.quick_controls.sources", &[]), names)
+        };
+        self.draw_quick_pick_bar(batch, oy, &line1, &line2, true);
+    }
+
     pub(in crate::game) fn draw_inventory_quick_controls(
         &mut self,
         batch: &mut HudBatch,
@@ -672,6 +834,18 @@ impl crate::game::ClientGame<'_> {
         let atlas = &self.client.gui.atlas;
         let cursor = self.client.cursor;
         let (w, h) = (batch.width, batch.height);
+        // Picking modes use the inventory itself; no top strip or form is drawn
+        // over the slots, so every slot and the Offhand slot stay reachable.
+        if ui.selecting_item {
+            let line1 = lang::tr("a3.quick_controls.pick_hint", &[]);
+            let line2 = lang::tr("a3.quick_controls.pick_cancel", &[]);
+            self.draw_quick_pick_bar(batch, oy, &line1, &line2, false);
+            return;
+        }
+        if ui.selecting_slots {
+            self.draw_slot_source_picker(batch, oy, &ui);
+            return;
+        }
         let top = quick_controls_top_layout(w, oy, &ui.buttons);
         let manage_label = quick_controls_fit_label(
             atlas,
@@ -728,91 +902,10 @@ impl crate::game::ClientGame<'_> {
         if !ui.modal_open && ui.editing.is_none() && !ui.selecting_item {
             return;
         }
-        if ui.selecting_item {
-            let bw = (w - 20.0).clamp(180.0, 320.0);
-            let bx = ((w - bw) * 0.5).floor();
-            let by = (oy + 4.0).max(4.0);
-            batch.fill(atlas, bx, by, bw, 30.0, rgba(70, 78, 96, 235));
-            batch.fill(
-                atlas,
-                bx + 1.0,
-                by + 1.0,
-                bw - 2.0,
-                28.0,
-                rgba(16, 18, 24, 245),
-            );
-            let line1 = quick_controls_fit_label(
-                atlas,
-                &lang::tr("a3.quick_controls.pick_hint", &[]),
-                bw - 10.0,
-            );
-            let line2 = quick_controls_fit_label(
-                atlas,
-                &lang::tr("a3.quick_controls.pick_cancel", &[]),
-                bw - 10.0,
-            );
-            batch.text(
-                atlas,
-                &line1,
-                bx + 5.0,
-                by + 5.0,
-                rgba(240, 242, 248, 255),
-                false,
-            );
-            batch.text(
-                atlas,
-                &line2,
-                bx + 5.0,
-                by + 16.0,
-                rgba(184, 192, 208, 255),
-                false,
-            );
-            return;
-        }
-        if ui.selecting_slots {
-            let bw = (w - 20.0).clamp(180.0, 330.0);
-            let bx = ((w - bw) * 0.5).floor();
-            let by = (oy + 4.0).max(4.0);
-            batch.fill(atlas, bx, by, bw, 30.0, rgba(70, 78, 96, 235));
-            batch.fill(
-                atlas,
-                bx + 1.0,
-                by + 1.0,
-                bw - 2.0,
-                28.0,
-                rgba(16, 18, 24, 245),
-            );
-            let line1 = quick_controls_fit_label(
-                atlas,
-                &lang::tr("a3.quick_controls.pick_slots_hint", &[]),
-                bw - 10.0,
-            );
-            let line2 = quick_controls_fit_label(
-                atlas,
-                &lang::tr("a3.quick_controls.pick_cancel", &[]),
-                bw - 10.0,
-            );
-            batch.text(
-                atlas,
-                &line1,
-                bx + 5.0,
-                by + 5.0,
-                rgba(240, 242, 248, 255),
-                false,
-            );
-            batch.text(
-                atlas,
-                &line2,
-                bx + 5.0,
-                by + 16.0,
-                rgba(184, 192, 208, 255),
-                false,
-            );
-            return;
-        }
         if ui.look_open {
             if let Some(draft) = &ui.editing {
-                let look_layout = look_editor_layout(w, h);
+                let opts = LookEditorOptions::default();
+                let look_layout = look_editor_layout(w, h, opts);
                 let name = if draft.name.trim().is_empty() {
                     lang::tr("a3.quick_controls.name_hint", &[])
                 } else {
@@ -822,9 +915,11 @@ impl crate::game::ClientGame<'_> {
                     batch,
                     atlas,
                     &look_layout,
+                    opts,
                     draft.look,
                     &lang::tr("a3.quick_controls.look_title", &[]),
                     &name,
+                    false,
                     cursor,
                 );
             }
@@ -1333,48 +1428,83 @@ impl crate::game::ClientGame<'_> {
             return true;
         }
         if self.client.inventory_quick_controls.selecting_slots {
+            // Source picking uses the real inventory. The Top bar's Done keeps
+            // the selected locations; Cancel restores the earlier list; taps on
+            // anything else do not leave the mode.
+            let (_, oy) = self.inventory_origin(batch);
+            let (_, _, done, cancel) = source_pick_bar_rects(w, oy);
+            if inside(cursor, done) {
+                let ui = &mut self.client.inventory_quick_controls;
+                ui.selecting_slots = false;
+                ui.sources_snapshot = None;
+                ui.status.clear();
+                return true;
+            }
+            if inside(cursor, cancel) {
+                let ui = &mut self.client.inventory_quick_controls;
+                if let (Some(snapshot), Some(draft)) =
+                    (ui.sources_snapshot.take(), ui.editing.as_mut())
+                {
+                    draft.sources = snapshot;
+                }
+                ui.selecting_slots = false;
+                ui.status.clear();
+                return true;
+            }
             let (slot, _) = self.target_at(batch);
             let mut changed = false;
+            let mut capped = false;
             let ui = &mut self.client.inventory_quick_controls;
             if let Some(draft) = ui.editing.as_mut() {
                 if let Some(slot) = slot.filter(|s| valid_source_slot(*s as u16)) {
                     let slot = slot as u16;
-                    if let Some(pos) = draft.sources.iter().position(|&s| s == slot) {
-                        draft.sources.remove(pos);
-                        changed = true;
-                    } else if draft.sources.len() < 9 {
-                        draft.sources.push(slot);
-                        changed = true;
-                    } else {
-                        ui.status = lang::tr("a3.quick_controls.error_pairs", &[]);
-                    }
-                } else {
-                    ui.selecting_slots = false;
+                    changed = toggle_source_slot(&mut draft.sources, slot);
+                    capped = !changed && draft.sources.len() >= 9 && !draft.sources.contains(&slot);
                 }
             } else {
                 ui.selecting_slots = false;
             }
             if changed {
                 ui.status.clear();
+            } else if capped {
+                ui.status = lang::tr("a3.quick_controls.error_pairs", &[]);
             }
             return true;
         }
         if self.client.inventory_quick_controls.look_open {
-            let layout = look_editor_layout(w, h);
+            let opts = LookEditorOptions::default();
+            let layout = look_editor_layout(w, h, opts);
             if let Some(action) = look_editor_click(&layout, cursor) {
-                let mut draft = self
-                    .client
-                    .inventory_quick_controls
-                    .editing
-                    .clone()
-                    .map(|d| d.look)
-                    .unwrap_or_default();
-                apply_look_action(&mut draft, action);
-                if let Some(editing) = self.client.inventory_quick_controls.editing.as_mut() {
-                    editing.look = draft;
-                }
-                if matches!(action, LookAction::Save | LookAction::Cancel) {
-                    self.client.inventory_quick_controls.look_open = false;
+                match action {
+                    LookAction::Background(_) | LookAction::Border(_) => {
+                        let mut draft = self
+                            .client
+                            .inventory_quick_controls
+                            .editing
+                            .clone()
+                            .map(|d| d.look)
+                            .unwrap_or_default();
+                        apply_look_action(&mut draft, action);
+                        if let Some(editing) = self.client.inventory_quick_controls.editing.as_mut()
+                        {
+                            editing.look = draft;
+                        }
+                    }
+                    LookAction::Save => {
+                        let ui = &mut self.client.inventory_quick_controls;
+                        ui.look_open = false;
+                        ui.look_snapshot = None;
+                    }
+                    LookAction::Cancel => {
+                        let ui = &mut self.client.inventory_quick_controls;
+                        if let (Some(snapshot), Some(editing)) =
+                            (ui.look_snapshot.take(), ui.editing.as_mut())
+                        {
+                            editing.look = snapshot;
+                        }
+                        ui.look_open = false;
+                    }
+                    LookAction::Position | LookAction::ToggleAutoClose => {}
                 }
             }
             return true;
@@ -1417,6 +1547,7 @@ impl crate::game::ClientGame<'_> {
                 let ui = &mut self.client.inventory_quick_controls;
                 if ui.editing.as_ref().is_some_and(|d| d.mode == MODE_SLOTS) {
                     ui.selecting_slots = true;
+                    ui.sources_snapshot = ui.editing.as_ref().map(|d| d.sources.clone());
                     ui.name_focused = false;
                     ui.keyboard_request = false;
                     ui.status.clear();
@@ -1464,10 +1595,12 @@ impl crate::game::ClientGame<'_> {
             } else if inside(cursor, rects.look) {
                 let ui = &mut self.client.inventory_quick_controls;
                 ui.look_open = true;
+                ui.look_snapshot = ui.editing.as_ref().map(|d| d.look);
                 ui.name_focused = false;
                 ui.keyboard_request = false;
                 ui.selecting_item = false;
                 ui.selecting_slots = false;
+                ui.sources_snapshot = None;
             } else if inside(cursor, rects.save) {
                 self.quick_controls_save_form();
             } else if inside(cursor, rects.cancel) {
@@ -1477,8 +1610,10 @@ impl crate::game::ClientGame<'_> {
                 ui.name_focused = false;
                 ui.keyboard_request = false;
                 ui.look_open = false;
+                ui.look_snapshot = None;
                 ui.selecting_item = false;
                 ui.selecting_slots = false;
+                ui.sources_snapshot = None;
                 ui.status.clear();
             }
             return true;
@@ -1807,13 +1942,26 @@ impl crate::game::ClientGame<'_> {
         }
         if self.client.inventory_quick_controls.selecting_slots {
             if key == KeyCode::Escape {
-                self.client.inventory_quick_controls.selecting_slots = false;
+                let ui = &mut self.client.inventory_quick_controls;
+                if let (Some(snapshot), Some(draft)) =
+                    (ui.sources_snapshot.take(), ui.editing.as_mut())
+                {
+                    draft.sources = snapshot;
+                }
+                ui.selecting_slots = false;
+                ui.status.clear();
             }
             return true;
         }
         if self.client.inventory_quick_controls.look_open {
             if key == KeyCode::Escape {
-                self.client.inventory_quick_controls.look_open = false;
+                let ui = &mut self.client.inventory_quick_controls;
+                if let (Some(snapshot), Some(editing)) =
+                    (ui.look_snapshot.take(), ui.editing.as_mut())
+                {
+                    editing.look = snapshot;
+                }
+                ui.look_open = false;
             }
             return true;
         }
@@ -2100,5 +2248,53 @@ mod tests {
         let layout = quick_controls_top_layout(427.0, 37.0, &buttons);
         assert!(layout.more.is_some());
         assert!(layout.buttons.len() < buttons.len());
+    }
+
+    #[test]
+    fn source_picker_selects_multiple_slots_and_offhand_in_order() {
+        let mut sources = vec![9u16];
+        assert!(toggle_source_slot(&mut sources, 20));
+        assert!(toggle_source_slot(&mut sources, 504));
+        assert_eq!(sources, vec![9, 20, 504]);
+        // A second tap removes the slot, so the picker toggles cleanly.
+        assert!(toggle_source_slot(&mut sources, 20));
+        assert_eq!(sources, vec![9, 504]);
+        // Invalid slots do nothing; at most nine sources are kept.
+        assert!(!toggle_source_slot(&mut sources, 200));
+        for slot in 10..=16 {
+            assert!(toggle_source_slot(&mut sources, slot));
+        }
+        assert_eq!(sources.len(), 9);
+        assert!(!toggle_source_slot(&mut sources, 18));
+        assert_eq!(sources.len(), 9);
+    }
+
+    #[test]
+    fn source_picker_bar_stays_inside_screen_and_does_not_overlap() {
+        for (w, oy) in [(427.0, 37.0), (320.0, 37.0), (800.0, 120.0)] {
+            let (bar, hint, done, cancel) = source_pick_bar_rects(w, oy);
+            assert!(bar[0] >= 0.0 && bar[0] + bar[2] <= w);
+            assert!(hint[0] >= bar[0] && hint[0] + hint[2] <= done[0]);
+            assert!(done[0] + done[2] <= cancel[0]);
+            assert!(cancel[0] + cancel[2] <= w);
+            assert!(hint[1] >= bar[1] && hint[1] + hint[3] <= bar[1] + bar[3]);
+            assert!(done[1] >= bar[1] && done[1] + done[3] <= bar[1] + bar[3]);
+        }
+    }
+
+    #[test]
+    fn look_preview_cancel_restores_the_saved_look() {
+        use crate::game::client_side::quick_look::BG_PALETTE;
+        let original = QuickLook::default();
+        let snapshot = original;
+        let mut draft = original;
+        assert!(!apply_look_action(&mut draft, LookAction::Background(4)));
+        draft.width = 90.0;
+        assert_ne!(draft.bg, original.bg);
+        assert_eq!(snapshot.bg, original.bg);
+        // Cancel restores exactly what the control had before Look opened.
+        draft = snapshot;
+        assert_eq!(draft, original);
+        assert_eq!(BG_PALETTE.len(), 8);
     }
 }

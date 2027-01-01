@@ -419,8 +419,12 @@ pub enum Plan {
     },
     /// Every build has a mod that fails there for good: the first such, and why.
     Fails { id: String, error: String },
-    /// The store has no build for this ABI.
+    /// The store has no build for this ABI at all (unsupported ABI).
     NoBuild,
+    /// The store serves this ABI, but not this game's own build. A library of
+    /// another build can not load here (the loader checks its build identity),
+    /// so no library should be downloaded for it.
+    NoBuildForGame,
 }
 
 /// Where the mods `wanted` play on `abi`: this game's own build (`own`) when the store has every
@@ -435,12 +439,28 @@ pub fn plan(
     abi: &str,
     own: Option<&str>,
 ) -> Plan {
-    let mut order: Vec<&Build> = builds.iter().filter(|b| b.abis.contains_key(abi)).collect();
-    if order.is_empty() {
+    let with_abi: Vec<&Build> = builds.iter().filter(|b| b.abis.contains_key(abi)).collect();
+    if with_abi.is_empty() {
         return Plan::NoBuild;
     }
-    // Own build first, then newest first as builds.json lists them.
-    order.sort_by_key(|b| own != Some(b.build.as_str()));
+    // A mod library names the exact game build it was made for and the loader
+    // refuses every other one. With a known own build, only its own row can
+    // serve it: falling back to another build downloaded libraries that could
+    // never load (and hid the real reason).
+    let order: Vec<&Build> = match own {
+        Some(own) => {
+            let own_rows: Vec<&Build> = with_abi
+                .iter()
+                .copied()
+                .filter(|b| b.build == own)
+                .collect();
+            if own_rows.is_empty() {
+                return Plan::NoBuildForGame;
+            }
+            own_rows
+        }
+        None => with_abi,
+    };
     let wanted: BTreeSet<&Wanted> = wanted.iter().collect();
     let mut fillable: Option<(&Build, Vec<Library>, Vec<Wanted>)> = None;
     let mut first_failure = None;
@@ -807,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_that_fails_here_for_good_moves_the_game_to_a_newer_nightly() {
+    fn another_builds_library_is_never_offered_for_this_game() {
         let builds = [build(NEWER), build(BUILD)];
         let source = "a".repeat(64);
         let job = job_of(&source, "arm64-v8a");
@@ -840,7 +860,28 @@ mod tests {
             "arm64-v8a",
             Some(BUILD),
         );
-        assert!(matches!(plan, Plan::Ready { ref build, .. } if build.build == NEWER));
+        // A library of another build is refused by the loader, so it is not
+        // offered as playable for this game build.
+        assert!(matches!(plan, Plan::Fails { .. }), "plan: {plan:?}");
+        // A game build the store does not list has no library of its own.
+        let missing = "f".repeat(40);
+        let plan = plan(
+            &builds,
+            |_| None,
+            &[wanted("x", &source)],
+            "arm64-v8a",
+            Some(&missing),
+        );
+        assert_eq!(plan, Plan::NoBuildForGame);
+        // An ABI with no build at all is the unsupported case.
+        let plan = plan(
+            &builds,
+            |_| None,
+            &[wanted("x", &source)],
+            "x86",
+            Some(BUILD),
+        );
+        assert_eq!(plan, Plan::NoBuild);
     }
 
     #[test]

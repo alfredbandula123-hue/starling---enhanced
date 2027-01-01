@@ -513,6 +513,12 @@ impl crate::game::ClientGame<'_> {
         self.pause_looks_ensure_loaded();
         let atlas = &self.client.gui.atlas;
         let (w, h) = (batch.width, batch.height);
+        // Enhanced A3: the position editor keeps the real game visible behind
+        // the button, with no pause menu plate or other pause controls.
+        if self.client.pause_preset_ui.positioning {
+            self.draw_pause_preset_position(batch, &presets);
+            return;
+        }
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
         let title = Text::translate("menu.game", &[]);
@@ -536,9 +542,6 @@ impl crate::game::ClientGame<'_> {
             }
         };
         let mut tooltip = None;
-        // Enhanced A3: saved control presets as customizable quick buttons on the left.
-        let active_preset = self.pause_active_preset(preset_style);
-        self.draw_pause_preset_quick_buttons(batch, &presets, &active_preset);
         let draw_pause_button =
             |batch: &mut HudBatch,
              tooltip: &mut Option<Text>,
@@ -593,6 +596,10 @@ impl crate::game::ClientGame<'_> {
             draw_pause_button(batch, &mut tooltip, button);
         }
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
+        // Enhanced A3: saved presets draw above the pause menu so a moved button
+        // is never hidden behind the standard buttons.
+        let active_preset = self.pause_active_preset(preset_style);
+        self.draw_pause_preset_quick_buttons(batch, &presets, &active_preset);
         self.draw_pause_preset_editor(batch, &presets);
         // SpriteIconButton.withTootip: the label as a tooltip.
         if let Some(tip) = tooltip {
@@ -873,9 +880,10 @@ impl crate::game::ClientGame<'_> {
         }
         Ok(hit.is_some())
     }
-    /// The pause menu's quick resolution slider: drag moves it, release saves.
+    /// The pause menu's dragging: the position editor's button or corner
+    /// handles first, then the quick resolution slider.
     pub(in crate::game::client_side) fn pause_drag(&mut self) -> Result<bool> {
-        if !self.client.pause_resolution_drag || !self.client.pause_menu {
+        if !self.client.pause_menu {
             return Ok(false);
         }
         let (w, h) = {
@@ -888,6 +896,12 @@ impl crate::game::ClientGame<'_> {
             let b = self.interface_batch(size);
             (b.width, b.height)
         };
+        if self.pause_preset_position_drag(self.client.cursor, w, h) {
+            return Ok(true);
+        }
+        if !self.client.pause_resolution_drag {
+            return Ok(false);
+        }
         let fallback;
         let layout = match self.built_pause(w, h) {
             Some(layout) => layout,
@@ -902,6 +916,9 @@ impl crate::game::ClientGame<'_> {
         Ok(true)
     }
     pub(in crate::game::client_side) fn pause_release(&mut self) -> bool {
+        if self.pause_preset_position_release() {
+            return true;
+        }
         if !self.client.pause_resolution_drag {
             return false;
         }

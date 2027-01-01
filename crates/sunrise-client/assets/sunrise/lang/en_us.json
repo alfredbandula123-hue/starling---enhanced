@@ -348,7 +348,7 @@
   "a3.pause_presets.edit": "Edit",
   "a3.pause_presets.new": "New",
   "a3.pause_presets.new_name": "Preset",
-  "a3.pause_presets.empty": "Tap New to create a preset.",
+  "a3.pause_presets.empty": "Use the Control Hub to create a preset.",
   "a3.pause_presets.editor": "Button appearance: %s",
   "a3.pause_presets.create_failed": "Could not create the preset.",
   "a3.quick_controls.mode": "Mode",
@@ -362,7 +362,7 @@
   "a3.quick_controls.error_sources": "Pick at least one source location.",
   "a3.quick_controls.error_pairs": "Each source needs one destination. Keep the counts equal (max 9).",
   "a3.quick_controls.error_dupe": "Do not use the same source or destination twice.",
-  "a3.quick_controls.pick_slots_hint": "Tap inventory slots to add or remove sources in order. Tap an empty area to finish.",
+  "a3.quick_controls.pick_slots_hint": "Tap slots to select sources in order, including the offhand slot.",
   "a3.quick_controls.empty_source": "A source location is empty. Nothing was moved from it.",
   "a3.quick_controls.short_hotbar": "HB%s",
   "a3.quick_controls.short_main": "Inv%s",
@@ -726,5 +726,8 @@
   "sunrise.shaders.iris_compat.row": "%s (Iris compatibility)",
   "sunrise.shaders.iris_compat.runs": "It runs with Iris compatibility.",
   "sunrise.title.not_affiliated": "Not affiliated with Mojang or Microsoft",
-  "sunrise.title.playing_offline": "Playing offline"
+  "sunrise.title.playing_offline": "Playing offline",
+  "a3.look.position": "Position",
+  "a3.look.position_hint": "Drag the button to move it. Drag the corners to resize it.",
+  "a3.quick_controls.pick_slots_empty": "No source selected yet. Tap a slot, then Done."
 }

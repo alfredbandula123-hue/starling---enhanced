@@ -83,12 +83,17 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
         // the base hand offset (`invert * 0.56`) is cancelled for this pose only,
         // and the sideways lift of the eat is halved. Other poses keep their
         // vanilla hand offsets.
+        //
+        // Order matters: the item is first moved to the hand (`m`), then the
+        // centering shift and the eat jiggle turn it in place. Multiplying the
+        // jiggle before `m` rotated the hand around the camera origin and moved
+        // it out of view, which hid the whole eating animation.
         let centered = Mat4::from_translation(Vec3::new(-invert * 0.56, 0.0, 0.0));
         eat *= Mat4::from_translation(Vec3::new(jiggle * 0.3 * invert, jiggle * -0.5, 0.0));
         eat *= Mat4::from_rotation_y((invert * jiggle * 90.0).to_radians());
         eat *= Mat4::from_rotation_x((jiggle * 10.0).to_radians());
         eat *= Mat4::from_rotation_z((invert * jiggle * 30.0).to_radians());
-        return eat * centered * m;
+        return m * centered * eat;
     }
     if matches!(pose, ItemPose::Using) {
         return m;
@@ -858,6 +863,30 @@ mod continuous_use_tests {
                 done.w_axis.x.abs() < 1e-4,
                 "eating pose x offset for left={left}: {}",
                 done.w_axis.x
+            );
+            // The food stays in front of the camera: its depth must remain the
+            // hand's depth (near the camera), not be rotated out of view.
+            assert!(
+                (done.w_axis.z - (-0.72)).abs() < 1e-4,
+                "eating pose z for left={left}: {}",
+                done.w_axis.z
+            );
+            // During the eat animation (jiggle > 0) the item must still be
+            // near the camera and visible, not swung behind it.
+            let mid = item_pose(
+                left,
+                0.0,
+                0.0,
+                ItemPose::Eat {
+                    remaining: 24.0,
+                    duration: 32.0,
+                    partial: 0.0,
+                },
+            );
+            assert!(
+                (mid.w_axis.z - (-0.72)).abs() < 0.6,
+                "mid-eat pose swung away for left={left}: {:?}",
+                mid.w_axis
             );
             // Vanilla swing and bow poses still carry their hand offset.
             let swing = item_pose(left, 0.0, 0.0, ItemPose::Swing);
