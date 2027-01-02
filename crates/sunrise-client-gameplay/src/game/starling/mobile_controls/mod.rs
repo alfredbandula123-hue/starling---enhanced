@@ -654,6 +654,13 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         if in_menu {
+            // A finger on the inventory's player turns it directly, in both
+            // direct touch and Virtual Mouse mode, and never reaches a slot or
+            // the pointer.
+            if self.player_preview_touch(t) {
+                self.keyboard_after_tap(t, [t.location.x as f32, t.location.y as f32]);
+                return;
+            }
             if !self.client.mobile.ui.virtual_mouse
                 && !self.has_shift_down()
                 && self.slot_touch_event(events, id, t)

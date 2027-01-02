@@ -178,6 +178,21 @@ pub(in crate::game::client_side) fn wrap(d: f32) -> f32 {
     }
 }
 #[cfg(feature = "client")]
+/// The player's yaw at the middle of the preview box: `extractEntityInInventoryFollowsMouse`
+/// sets 180 degrees so the model's front faces the viewer. A positive spin turns it round.
+const PREVIEW_FACING_YAW: f32 = 180.0;
+
+/// The pose of a player previewed in a box centred at `centre`: body yaw, head
+/// yaw, head pitch and whole-model tilt, in degrees. With `cursor == centre` and
+/// `spin == 0` the player faces straight at the viewer; the head follows the
+/// body, so it never turns twice as far as the body.
+fn preview_pose(centre: (f32, f32), cursor: (f32, f32), spin: f32) -> (f32, f32, f32, f32) {
+    let x_angle = ((centre.0 - cursor.0) / 40.0).atan();
+    let y_angle = ((centre.1 - cursor.1) / 40.0).atan();
+    let body_yaw = PREVIEW_FACING_YAW + x_angle * 20.0 + spin;
+    (body_yaw, body_yaw, -y_angle * 20.0, y_angle * 20.0)
+}
+
 impl crate::game::ClientGame<'_> {
     /// `key.togglePerspective`: the next camera type, as a mod's `camera_type_cycle` leaves it.
     #[sunrise_mod_api_macros::replaceable]
@@ -1105,20 +1120,19 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-        let x_angle = ((cx - cursor.0) / 40.0).atan();
-        let y_angle = ((cy - cursor.1) / 40.0).atan();
+        let (body_yaw, head_yaw, head_pitch, tilt) = preview_pose((cx, cy), cursor, spin);
         let mut m = m.clone();
         // `extractEntityInInventory` divides the size by the entity's scale: the
         // preview is the same size whatever the player's scale.
         m.extra.model_scale = 0.0;
         // The render state: still, facing out, the head toward the cursor.
         m.previous = m.core.position;
-        m.body_yaw = 180.0 + x_angle * 20.0 + spin;
-        m.previous_body_yaw = m.body_yaw;
-        m.head_yaw = m.body_yaw + x_angle * 20.0;
-        m.previous_head_yaw = m.head_yaw;
-        m.head_pitch = -y_angle * 20.0;
-        m.previous_head_pitch = m.head_pitch;
+        m.body_yaw = body_yaw;
+        m.previous_body_yaw = body_yaw;
+        m.head_yaw = head_yaw;
+        m.previous_head_yaw = head_yaw;
+        m.head_pitch = head_pitch;
+        m.previous_head_pitch = head_pitch;
         m.core.position.y += 0.125 * f64::from(u8::from(m.extra.crouching));
         m.previous = m.core.position;
         let camera = glam::DVec3::new(m.core.position.x, m.core.position.y, m.core.position.z);
@@ -1242,7 +1256,7 @@ impl crate::game::ClientGame<'_> {
             * glam::Mat4::from_scale(glam::Vec3::new(size, size, -size))
             * glam::Mat4::from_translation(glam::Vec3::new(0.0, height / 2.0 + offset_y, 0.0))
             * glam::Mat4::from_rotation_z(std::f32::consts::PI)
-            * glam::Mat4::from_rotation_x((y_angle * 20.0).to_radians());
+            * glam::Mat4::from_rotation_x(tilt.to_radians());
         let fire = self
             .common
             .player
@@ -2245,6 +2259,31 @@ pub(in crate::game) mod preview_tests {
         let kept = preview_glint_quads(&verts, gui, 16..20, frame);
         assert_eq!(kept.len(), 4);
         assert_eq!(kept[3].0[0], verts[16 + 3].pos);
+    }
+
+    #[test]
+    fn the_inventory_preview_faces_the_viewer_and_its_head_follows_its_body() {
+        let centre = (50.5, 43.0);
+        // At the middle of the preview box with no touch spin the player faces
+        // straight at the viewer: body and head both face out, no tilt.
+        let (body, head, pitch, tilt) = preview_pose(centre, centre, 0.0);
+        assert!((body - 180.0).abs() < 1e-6, "body yaw {body}");
+        assert!((head - 180.0).abs() < 1e-6, "head yaw {head}");
+        assert_eq!((pitch, tilt), (0.0, 0.0));
+        // A touch spin turns the whole model around the vertical axis and keeps
+        // the head with the body.
+        let (body, head, pitch, tilt) = preview_pose(centre, centre, 90.0);
+        assert!((body - 270.0).abs() < 1e-6, "body yaw {body}");
+        assert_eq!((head, pitch, tilt), (body, 0.0, 0.0));
+        // A cursor to the right turns the player toward it, and the head follows
+        // the body instead of turning twice as far.
+        let (body, head, ..) = preview_pose(centre, (centre.0 + 20.0, centre.1), 0.0);
+        assert!(body < 180.0 && body > 150.0, "body yaw {body}");
+        assert_eq!(body, head);
+        // A cursor above tilts the model and nods the head the same way.
+        let (_, _, pitch, tilt) = preview_pose(centre, (centre.0, centre.1 - 20.0), 0.0);
+        assert!(pitch < 0.0 && tilt > 0.0);
+        assert_eq!(pitch, -tilt);
     }
 
     #[test]

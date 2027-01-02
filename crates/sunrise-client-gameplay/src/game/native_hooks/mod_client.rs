@@ -1869,6 +1869,13 @@ impl crate::game::ClientGame<'_> {
         if self.client.screen == Screen::Options {
             self.client.chat_ui.options.discard_draw();
         }
+        // A newly opened inventory starts with its player facing the centre of
+        // the preview box; a rotation made while it stays open is kept.
+        if matches!(screen, Screen::Inventory | Screen::Creative)
+            && (self.client.screen != screen || new_instance)
+        {
+            self.reset_inventory_player_view();
+        }
         self.apply_screen_with_mod_book(screen, owner);
     }
 
