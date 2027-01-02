@@ -534,6 +534,9 @@ impl crate::game::ClientGame<'_> {
     /// only for an early swallowed release.
     pub(in crate::game::client_side) fn inventory_mouse_release(&mut self, right: bool) -> bool {
         use sunrise_client::container_screen::{Release, Target};
+        if self.inventory_quick_controls_release() {
+            return true;
+        }
         if self.client.inventory_quick_controls.overlay_open() {
             return true;
         }

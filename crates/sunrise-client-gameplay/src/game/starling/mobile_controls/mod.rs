@@ -31,6 +31,8 @@ pub(super) struct MobileControls {
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
     touch_unsaved: bool,
+    /// Finger that is dragging a pause/inventory position-editor button.
+    pub position_finger: Option<u64>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -564,6 +566,12 @@ impl crate::game::ClientGame<'_> {
                     .keyboard_touch(&mut b, &self.client.gui.atlas, p)
         {
             self.android_preset_typing(&out);
+            return;
+        }
+        // The pause and inventory position editors drag the real button under
+        // the finger. Menu touches otherwise only emit a Tap on release, so a
+        // drag needs its own direct press/move/release sequence here.
+        if self.mobile_position_touch(t, events, id) {
             return;
         }
         match self.android_aux_touch(t, events, id) {
@@ -2275,6 +2283,76 @@ impl crate::game::ClientGame<'_> {
             }
         }
     }
+    /// Sends a direct press, move and release for a finger dragging a button in
+    /// either position editor, regardless of the virtual-mouse setting.
+    fn mobile_position_touch(
+        &mut self,
+        t: &Touch,
+        events: &dyn super::event_loop::EventLoopCtl,
+        id: WindowId,
+    ) -> bool {
+        let Some(b) = self.gui_batch() else {
+            return false;
+        };
+        let (x, y) = self.interface_point([t.location.x as f32, t.location.y as f32], b.scale);
+        let p = (x, y);
+        if self.client.mobile.position_finger != Some(t.id) {
+            if t.phase != TouchPhase::Started {
+                return false;
+            }
+            let hit = match self.client.screen {
+                Screen::Paused => self.pause_preset_position_hit(p, b.width, b.height),
+                Screen::Inventory => {
+                    self.inventory_quick_control_position_hit(p, b.width, b.height)
+                }
+                _ => false,
+            };
+            if !hit {
+                return false;
+            }
+            self.client.mobile.position_finger = Some(t.id);
+        }
+        self.handle_window_event(
+            events,
+            id,
+            WindowEvent::CursorMoved {
+                device_id: t.device_id,
+                position: t.location,
+            },
+            InputOrigin::User,
+        );
+        match t.phase {
+            TouchPhase::Started => {
+                self.handle_window_event(
+                    events,
+                    id,
+                    WindowEvent::MouseInput {
+                        device_id: t.device_id,
+                        button: MouseButton::Left,
+                        state: ElementState::Pressed,
+                    },
+                    InputOrigin::User,
+                );
+            }
+            TouchPhase::Moved => {}
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.handle_window_event(
+                    events,
+                    id,
+                    WindowEvent::MouseInput {
+                        device_id: t.device_id,
+                        button: MouseButton::Left,
+                        state: ElementState::Released,
+                    },
+                    InputOrigin::User,
+                );
+                self.client.mobile.position_finger = None;
+                self.client.cursor = (-1.0, -1.0);
+            }
+        }
+        true
+    }
+
     fn android_menu_touch_release(&mut self, phase: TouchPhase) {
         if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             self.client.chat_ui.options.release_touch_focus();

@@ -82,6 +82,12 @@ impl crate::game::ClientGame<'_> {
         if self.draw_station(batch) {
             return false;
         }
+        // Per-button position editing draws the button alone over the world;
+        // no inventory background or slots sit behind it.
+        if self.client.inventory_quick_controls.positioning && self.survival_inventory_open() {
+            self.draw_inventory_quick_control_position(batch);
+            return true;
+        }
         let (ox, oy) = self.inventory_origin(batch);
         {
             let atlas = &self.client.gui.atlas;

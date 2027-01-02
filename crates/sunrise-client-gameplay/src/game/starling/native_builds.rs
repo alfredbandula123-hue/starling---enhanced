@@ -837,11 +837,10 @@ fn compile_from_store(
             "The mod store has no builds yet. Try again later.".into(),
         ));
     };
-    // Only this game's build: a library of another one doesn't load here.
-    let builds: Vec<store::Build> = store::builds(&text)?
-        .into_iter()
-        .filter(|b| b.build == own)
-        .collect();
+    // Keep every build the store lists: `plan` uses only this game's row, and
+    // `store_unavailable` needs the full list to tell an unsupported ABI apart
+    // from a missing base for this exact commit.
+    let builds: Vec<store::Build> = store::builds(&text)?;
     // The mods with mixins (rows in `[native]`): two or more are built together, into one library,
     // as Sunrise's desktop builds them. Built apart, each brought its own copy of a game function
     // they both change, and the game refused the second and closed (Better Inventory, Supercam and
@@ -860,7 +859,12 @@ fn compile_from_store(
     // mod out of the game, the ones that compiled too (2026-11-28).
     let mut left_out: Vec<String> = Vec::new();
     // This game's own build in the store, for the mods with mixins alone.
-    let own_row = builds.iter().find(|b| b.abis.contains_key(abi)).cloned();
+    // Never another commit's base: the loader accepts a library only for the
+    // exact build commit it names.
+    let own_row = builds
+        .iter()
+        .find(|b| b.build == own && b.abis.contains_key(abi))
+        .cloned();
     let (build, mut libraries) = if list.is_empty() {
         let Some(build) = own_row.clone() else {
             return Ok(FromStore::NotHere(store_unavailable(&own, abi, &builds)));

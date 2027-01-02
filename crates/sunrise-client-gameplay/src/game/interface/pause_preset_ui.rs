@@ -15,10 +15,15 @@ use sunrise_client::ui;
 use sunrise_game_data::{lang, text::Text};
 
 const FILE: &str = "preset-buttons.json";
-/// Height of the position editor's top bar. The button can not go above it.
-pub(in crate::game) const POSITION_TOP: f32 = 28.0;
+/// Top of the area a moved button may use. It leaves room for the mobile top
+/// bar (Back, Mouse, Keys, ...) and the position editor's own bar below it.
+pub(in crate::game) const POSITION_TOP: f32 = 52.0;
+/// Y of the position editor's instruction/Save/Cancel bar, below the HUD row.
+pub(in crate::game) const POSITION_BAR_Y: f32 = 28.0;
 /// Touch size of a corner resize handle.
 const HANDLE: f32 = 16.0;
+/// How far from a corner a touch still grabs that corner handle.
+const HANDLE_GRAB: f32 = 18.0;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct LookFile {
@@ -236,11 +241,31 @@ pub(in crate::game) fn handle_rects(rect: [f32; 4]) -> [[f32; 4]; 4] {
     ]
 }
 
+/// The corner handle nearest to `cursor`, within its touch radius. Nearest wins
+/// so small buttons still let the bottom corners be grabbed when the handle
+/// boxes overlap.
+pub(in crate::game) fn handle_at(rect: [f32; 4], cursor: (f32, f32)) -> Option<u8> {
+    let [x, y, w, h] = rect;
+    let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
+    let mut best: Option<(u8, f32)> = None;
+    for (i, (cx, cy)) in corners.into_iter().enumerate() {
+        let dx = cursor.0 - cx;
+        let dy = cursor.1 - cy;
+        if dx.abs() <= HANDLE_GRAB && dy.abs() <= HANDLE_GRAB {
+            let d = dx * dx + dy * dy;
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((i as u8, d));
+            }
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
 /// Top bar of the position editor: hint text and the Save / Cancel buttons.
 pub(in crate::game) fn position_bar_rects(w: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
     let bw = 48.0;
     let gap = 4.0;
-    let y = 4.0;
+    let y = POSITION_BAR_Y;
     let cancel = [w - 4.0 - bw, y, bw, 18.0];
     let save = [cancel[0] - gap - bw, y, bw, 18.0];
     let hint = [6.0, y, (save[0] - 10.0).max(40.0), 18.0];
@@ -588,14 +613,10 @@ impl crate::game::ClientGame<'_> {
                 self.cancel_position_edit();
                 return true;
             }
-            let handles = handle_rects(rect);
-            if let Some(corner) = handles
-                .iter()
-                .position(|r| ui::hovered(cursor, r[0], r[1], r[2], r[3]))
-            {
+            if let Some(corner) = handle_at(rect, cursor) {
                 self.client.pause_preset_ui.position_drag = Some(PositionDrag::Resize {
                     orig: rect,
-                    corner: corner as u8,
+                    corner,
                     grab_x: cursor.0,
                     grab_y: cursor.1,
                 });
@@ -701,6 +722,16 @@ impl crate::game::ClientGame<'_> {
         false
     }
 
+    /// Whether a touch at `p` is on the edited button or one of its corner
+    /// handles. Android uses this to send a direct press and drag events.
+    pub(in crate::game) fn pause_preset_position_hit(&self, p: (f32, f32), w: f32, h: f32) -> bool {
+        if !self.client.pause_preset_ui.positioning {
+            return false;
+        }
+        let rect = pause_button_rect(self.client.pause_preset_ui.draft, None, w, h);
+        handle_at(rect, p).is_some() || ui::hovered(p, rect[0], rect[1], rect[2], rect[3])
+    }
+
     /// Updates the button while a finger or mouse drags it or a corner handle
     /// in the position editor. Returns true when the drag was handled.
     pub(in crate::game) fn pause_preset_position_drag(
@@ -785,8 +816,9 @@ impl crate::game::ClientGame<'_> {
 #[cfg(test)]
 mod tests {
     use crate::game::client_side::pause_preset_ui::{
-        FILE, POSITION_TOP, PositionDrag, handle_rects, load, load_auto_close, moved_rect,
-        pause_button_rect, position_bar_rects, resized_rect, save_file,
+        FILE, POSITION_BAR_Y, POSITION_TOP, PositionDrag, handle_at, handle_rects, load,
+        load_auto_close, moved_rect, pause_button_rect, position_bar_rects, resized_rect,
+        save_file,
     };
     use crate::game::client_side::quick_look::{
         LookAction, LookEditorOptions, QuickLook, apply_look_action, look_editor_click,
@@ -907,6 +939,16 @@ mod tests {
         assert!(hint[0] + hint[2] <= save[0]);
         assert!(save[0] + save[2] <= cancel[0]);
         assert!(cancel[0] + cancel[2] <= 427.0);
+        // The bar sits below the mobile top HUD row (3..23) and above the
+        // button area, so Save/Cancel never overlap Back, Mouse or Keys.
+        assert!(hint[1] >= 24.0);
+        assert!(hint[1] + hint[3] <= POSITION_TOP);
+        assert_eq!(hint[1], POSITION_BAR_Y);
+        // The nearest corner wins even when a small button's handle boxes overlap.
+        let small = [40.0, 60.0, 40.0, 16.0];
+        assert_eq!(handle_at(small, (80.0, 76.0)), Some(3));
+        assert_eq!(handle_at(small, (40.0, 60.0)), Some(0));
+        assert_eq!(handle_at(small, (60.0, 68.0)), None);
         // The appearance editor only offers colors, Position, Auto-close, Save and Cancel.
         let opts = LookEditorOptions {
             position: true,

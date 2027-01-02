@@ -72,24 +72,30 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
     } = pose
     {
         let time = remaining - partial + 1.0;
-        let fraction = time / duration;
+        // `g` is the share of the use still left: 1 at the start, near 0 at
+        // the end. Vanilla raises the food to the mouth (`jiggle` grows to 1)
+        // and bobs it once less than 0.8 of the use remains.
+        let fraction = if duration > 0.0 {
+            (time / duration).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let mut eat = Mat4::IDENTITY;
         if fraction < 0.8 {
             eat *=
                 Mat4::from_translation(Vec3::new(0.0, ((time / 4.0 * pi).mcos() * 0.1).abs(), 0.0));
         }
         let jiggle = 1.0 - sunrise_core::jmath::pow(f64::from(fraction), 27.0) as f32;
-        // Eat pose jiggle, but keep the food centered in the first-person view:
-        // the base hand offset (`invert * 0.56`) is cancelled for this pose only,
-        // and the sideways lift of the eat is halved. Other poses keep their
-        // vanilla hand offsets.
+        // Keep the eating pose centered in front of the camera: cancel the
+        // hand's side offset and lift the item into view. The previous lift
+        // went down (-0.5), putting the food below the view for almost the
+        // whole use, which made the animation look invisible.
         //
-        // Order matters: the item is first moved to the hand (`m`), then the
-        // centering shift and the eat jiggle turn it in place. Multiplying the
-        // jiggle before `m` rotated the hand around the camera origin and moved
-        // it out of view, which hid the whole eating animation.
-        let centered = Mat4::from_translation(Vec3::new(-invert * 0.56, 0.0, 0.0));
-        eat *= Mat4::from_translation(Vec3::new(jiggle * 0.3 * invert, jiggle * -0.5, 0.0));
+        // Order matters: move to the hand (`m`), then center and apply the eat
+        // translation and rotation in place. Multiplying the eat transform
+        // before `m` rotated the hand around the camera origin.
+        let centered = Mat4::from_translation(Vec3::new(-invert * 0.56, 0.12, 0.0));
+        eat *= Mat4::from_translation(Vec3::new(0.0, jiggle * 0.5, 0.0));
         eat *= Mat4::from_rotation_y((invert * jiggle * 90.0).to_radians());
         eat *= Mat4::from_rotation_x((jiggle * 10.0).to_radians());
         eat *= Mat4::from_rotation_z((invert * jiggle * 30.0).to_radians());
@@ -871,8 +877,37 @@ mod continuous_use_tests {
                 "eating pose z for left={left}: {}",
                 done.w_axis.z
             );
-            // During the eat animation (jiggle > 0) the item must still be
-            // near the camera and visible, not swung behind it.
+            // Every tick of the use keeps the item inside the first-person
+            // view (FOV 70 at z=-0.72: about +/-0.50) and horizontally centered.
+            for remaining in 1..=32 {
+                let m = item_pose(
+                    left,
+                    0.0,
+                    0.0,
+                    ItemPose::Eat {
+                        remaining: remaining as f32,
+                        duration: 32.0,
+                        partial: 0.0,
+                    },
+                );
+                assert!(
+                    m.w_axis.x.abs() < 1e-4,
+                    "eating pose not centered at tick {remaining} for left={left}: {}",
+                    m.w_axis.x
+                );
+                assert!(
+                    m.w_axis.y > -0.5 && m.w_axis.y < 0.5,
+                    "eating pose outside the view at tick {remaining} for left={left}: {}",
+                    m.w_axis.y
+                );
+                assert!(
+                    (m.w_axis.z - (-0.72)).abs() < 1e-4,
+                    "eating pose depth at tick {remaining} for left={left}: {}",
+                    m.w_axis.z
+                );
+            }
+            // During the eat animation the item rises from the hand toward the
+            // mouth (the previous sign lowered it out of view) and rotates.
             let mid = item_pose(
                 left,
                 0.0,
@@ -884,10 +919,12 @@ mod continuous_use_tests {
                 },
             );
             assert!(
-                (mid.w_axis.z - (-0.72)).abs() < 0.6,
-                "mid-eat pose swung away for left={left}: {:?}",
-                mid.w_axis
+                mid.w_axis.y > done.w_axis.y + 0.2,
+                "eating pose did not move up for left={left}: done={} mid={}",
+                done.w_axis.y,
+                mid.w_axis.y
             );
+            assert!(mid != done, "eating pose did not move for left={left}");
             // Vanilla swing and bow poses still carry their hand offset.
             let swing = item_pose(left, 0.0, 0.0, ItemPose::Swing);
             assert!(swing.w_axis.x.abs() > 0.1);

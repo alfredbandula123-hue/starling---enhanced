@@ -256,13 +256,19 @@ impl crate::game::ClientGame<'_> {
         let heights = self.client.heights.interpolated(a);
         // The hand sway: both hands turn by a tenth of the bobs' lag.
         let to_world = self.client.sway.to_world(a, &self.client.view);
+        // Eating is centered in the real screen: keep its transform free of
+        // the 16:9 anchor shear that shifts the hands sideways on wide phones.
+        let unanchored_world = to_world;
         // Custom Viewmodel: each hand is placed as on a 16:9 screen, without stretching it.
         // The hand pass draws with `projection * bob * view`; conjugating the shear by that
         // pose makes the shift exact before the projection (the world has its own projection).
         let aspect = size[0] as f32 / size[1].max(1) as f32;
         let pose_inverse = (bob * view).inverse();
         let anchor = |left: bool| {
-            pose_inverse * sunrise_client::camera::hand_anchor_shear(left, aspect, hud_fov) * bob * view
+            pose_inverse
+                * sunrise_client::camera::hand_anchor_shear(left, aspect, hud_fov)
+                * bob
+                * view
         };
         let anchors = [anchor(false), anchor(true)];
         let eye = self.common.eye_position().unwrap_or_default();
@@ -323,7 +329,13 @@ impl crate::game::ClientGame<'_> {
             };
             // RenderHandEvent: the mods pose the hand, draw in it or leave vanilla's out.
             if snapshot.is_some()
-                && self.render_hand_cancelled(&mut render, hand_to_world, packed, &mut out, &mut runs)
+                && self.render_hand_cancelled(
+                    &mut render,
+                    hand_to_world,
+                    packed,
+                    &mut out,
+                    &mut runs,
+                )
             {
                 continue;
             }
@@ -447,7 +459,12 @@ impl crate::game::ClientGame<'_> {
                 }
                 _ => ItemPose::Swing,
             };
-            let m = to_world
+            let item_world = if matches!(&pose, ItemPose::Eat { .. }) {
+                unanchored_world
+            } else {
+                to_world
+            };
+            let m = item_world
                 * sunrise_client::first_person::item_pose(left, inverse_height, attack, pose);
             // Seeded by the player id plus the context ordinal.
             let (context, seed) = if left {

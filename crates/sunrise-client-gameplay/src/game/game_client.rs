@@ -5596,7 +5596,10 @@ impl crate::game::ClientGame<'_> {
                     || self.inventory_drag_move()
             }
             Screen::Inventory => {
-                (left && (self.station_drag() || self.recipe_book_drag()))
+                (left
+                    && (self.inventory_quick_controls_drag_cursor()
+                        || self.station_drag()
+                        || self.recipe_book_drag()))
                     || self.inventory_drag_move()
             }
             _ => false,
