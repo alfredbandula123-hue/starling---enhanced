@@ -12,13 +12,13 @@ impl crate::game::ClientGame<'_> {
         rect: [f32; 4],
         size: f32,
         offset_y: f32,
-        cursor: (f32, f32),
+        look: (f32, f32),
         spin: f32,
     ) {
         if let Some(m) = self.client.player_model.as_ref() {
             // In the world `mob_preview` draws from the game's own tables (`in_world`).
             let data = sunrise_client::mobs::render::RenderDataSource::mob_tables(self);
-            self.mob_preview(m, &data, batch, rect, size, offset_y, cursor, spin, true);
+            self.mob_preview(m, &data, batch, rect, size, offset_y, look, spin, true);
         }
     }
 

@@ -617,7 +617,9 @@ impl crate::game::ClientGame<'_> {
         );
         let turn = TITLE_TURN + self.client.own_skin.title_turn;
         let (rect, size) = (layout.model, layout.size);
-        self.mob_preview(&mob, &data, batch, rect, size, 0.0625, centre, turn, false);
+        let box_centre = ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0);
+        let look = crate::game::client_side::perspective::preview_target(box_centre, Some(centre));
+        self.mob_preview(&mob, &data, batch, rect, size, 0.0625, look, turn, false);
         let atlas = &self.client.gui.atlas;
         let name_x = (mid - HudBatch::text_width(atlas, &player.name) / 2.0).floor();
         batch.text(atlas, &player.name, name_x, y0 - 8.0, u32::MAX, true);

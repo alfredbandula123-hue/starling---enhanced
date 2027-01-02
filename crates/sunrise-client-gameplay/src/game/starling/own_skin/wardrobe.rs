@@ -102,7 +102,7 @@ impl crate::game::ClientGame<'_> {
             [left + 2.0, top + 2.0, right - 2.0, bottom - 2.0],
             size,
             0.0625,
-            (cx, cy),
+            (0.0, 0.0),
             self.client.chat_ui.options.wardrobe_rotation(),
             false,
         );

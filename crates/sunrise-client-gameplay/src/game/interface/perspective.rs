@@ -181,16 +181,51 @@ pub(in crate::game::client_side) fn wrap(d: f32) -> f32 {
 /// The player's yaw at the middle of the preview box: `extractEntityInInventoryFollowsMouse`
 /// sets 180 degrees so the model's front faces the viewer. A positive spin turns it round.
 const PREVIEW_FACING_YAW: f32 = 180.0;
+/// Most the preview's head turns from facing the viewer, in degrees; the body
+/// turns half as far, as in `extractEntityInInventoryFollowsMouse`.
+const PREVIEW_HEAD_YAW_LIMIT: f32 = 40.0;
+/// Most the preview's head nods up or down, in degrees.
+const PREVIEW_PITCH_LIMIT: f32 = 20.0;
+/// How quickly the preview's look follows its target (per second). A change
+/// covers about half its distance in 70 ms, at any frame rate.
+const PREVIEW_FOLLOW_RATE: f32 = 10.0;
 
-/// The pose of a player previewed in a box centred at `centre`: body yaw, head
-/// yaw, head pitch and whole-model tilt, in degrees. With `cursor == centre` and
-/// `spin == 0` the player faces straight at the viewer; the head follows the
-/// body, so it never turns twice as far as the body.
-fn preview_pose(centre: (f32, f32), cursor: (f32, f32), spin: f32) -> (f32, f32, f32, f32) {
-    let x_angle = ((centre.0 - cursor.0) / 40.0).atan();
-    let y_angle = ((centre.1 - cursor.1) / 40.0).atan();
-    let body_yaw = PREVIEW_FACING_YAW + x_angle * 20.0 + spin;
-    (body_yaw, body_yaw, -y_angle * 20.0, y_angle * 20.0)
+/// Target look offsets for a pointer in the preview box centred at `centre`:
+/// head yaw and head pitch, in degrees from facing the viewer. `None` (no
+/// valid pointer on the preview) looks straight at the viewer. The pointer's
+/// offset maps through atan as vanilla's preview does, so the character looks
+/// toward it and the turn stays natural at any distance.
+pub(in crate::game) fn preview_target(
+    centre: (f32, f32),
+    pointer: Option<(f32, f32)>,
+) -> (f32, f32) {
+    let Some(pointer) = pointer else {
+        return (0.0, 0.0);
+    };
+    let x_angle = ((centre.0 - pointer.0) / 40.0).atan();
+    let y_angle = ((centre.1 - pointer.1) / 40.0).atan();
+    (
+        (x_angle * PREVIEW_HEAD_YAW_LIMIT).clamp(-PREVIEW_HEAD_YAW_LIMIT, PREVIEW_HEAD_YAW_LIMIT),
+        (-y_angle * PREVIEW_PITCH_LIMIT).clamp(-PREVIEW_PITCH_LIMIT, PREVIEW_PITCH_LIMIT),
+    )
+}
+
+/// Moves `current` toward `target` by the exponential factor for `dt`
+/// seconds: frame-rate independent, and never a snap however late the frame.
+fn preview_approach(current: f32, target: f32, dt: f32) -> f32 {
+    let factor = 1.0 - (-PREVIEW_FOLLOW_RATE * dt.clamp(0.0, 0.1)).exp();
+    current + (target - current) * factor
+}
+
+/// The pose of a player previewed with `look` offsets and a manual `spin`:
+/// body yaw, head yaw, head pitch and whole-model tilt, in degrees. At zero
+/// look and spin the player faces straight at the viewer; the body turns half
+/// as far as the head.
+fn preview_pose(look: (f32, f32), spin: f32) -> (f32, f32, f32, f32) {
+    let (yaw, pitch) = look;
+    let body_yaw = PREVIEW_FACING_YAW + yaw * 0.5 + spin;
+    let head_yaw = PREVIEW_FACING_YAW + yaw + spin;
+    (body_yaw, head_yaw, pitch, -pitch)
 }
 
 impl crate::game::ClientGame<'_> {
@@ -1085,14 +1120,47 @@ impl crate::game::ClientGame<'_> {
         size: f32,
         offset_y: f32,
     ) {
-        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-        // On a touch screen there is no cursor to follow (the touch inventory parks it out of
-        // the window): the player looks ahead, turned as far as a finger dragged it.
-        let (cursor, spin) = match self.player_spin() {
-            Some(spin) => ((cx, cy), spin),
-            None => (self.client.cursor, 0.0),
+        let look = self.preview_look([x0, y0, x1, y1]);
+        self.player_preview(batch, [x0, y0, x1, y1], size, offset_y, look, 0.0);
+    }
+    /// The smoothed look of the player preview in `rect` (GUI pixels): head
+    /// yaw and head pitch in degrees from facing the viewer. The pointer is
+    /// the active touch finger, the virtual mouse pointer on a touch screen,
+    /// or the mouse cursor. Outside the preview it looks at the centre again.
+    /// The look eases toward its target with the frame time, so it never snaps
+    /// and keeps its progress while the inventory stays open.
+    fn preview_look(&self, [x0, y0, x1, y1]: [f32; 4]) -> (f32, f32) {
+        let centre = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let mut state = self.client.preview_look.get();
+        // On a touch screen only the virtual mouse pointer follows the cursor;
+        // a direct finger drives the look through its own touch tracking.
+        let virtual_mouse = {
+            #[cfg(target_os = "android")]
+            {
+                self.client.mobile.ui.virtual_mouse
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                false
+            }
         };
-        self.player_preview(batch, [x0, y0, x1, y1], size, offset_y, cursor, spin);
+        let use_cursor = !self.has_touch() || virtual_mouse;
+        let pointer = match state.finger {
+            Some((_, pointer)) => Some(pointer),
+            None if use_cursor => Some(self.client.cursor),
+            None => None,
+        }
+        .filter(|&(x, y)| (x0..x1).contains(&x) && (y0..y1).contains(&y));
+        let target = preview_target(centre, pointer);
+        let now = std::time::Instant::now();
+        let dt = state
+            .at
+            .map_or(0.0, |at| now.duration_since(at).as_secs_f32());
+        state.yaw = preview_approach(state.yaw, target.0, dt);
+        state.pitch = preview_approach(state.pitch, target.1, dt);
+        state.at = Some(now);
+        self.client.preview_look.set(state);
+        (state.yaw, state.pitch)
     }
     /// `m` as the inventory draws the player, with `data` (the title screen's player too, which
     /// may come before the world's mob data). `in_world`: as the player is now, with what they
@@ -1106,7 +1174,7 @@ impl crate::game::ClientGame<'_> {
         [x0, y0, x1, y1]: [f32; 4],
         size: f32,
         offset_y: f32,
-        cursor: (f32, f32),
+        look: (f32, f32),
         spin: f32,
         in_world: bool,
     ) {
@@ -1120,7 +1188,7 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-        let (body_yaw, head_yaw, head_pitch, tilt) = preview_pose((cx, cy), cursor, spin);
+        let (body_yaw, head_yaw, head_pitch, tilt) = preview_pose(look, spin);
         let mut m = m.clone();
         // `extractEntityInInventory` divides the size by the entity's scale: the
         // preview is the same size whatever the player's scale.
@@ -2262,28 +2330,70 @@ pub(in crate::game) mod preview_tests {
     }
 
     #[test]
-    fn the_inventory_preview_faces_the_viewer_and_its_head_follows_its_body() {
+    fn the_inventory_preview_faces_the_viewer_and_follows_the_pointer() {
         let centre = (50.5, 43.0);
-        // At the middle of the preview box with no touch spin the player faces
-        // straight at the viewer: body and head both face out, no tilt.
-        let (body, head, pitch, tilt) = preview_pose(centre, centre, 0.0);
+        // No pointer, or the centre itself: the player faces straight at the
+        // viewer, body and head out, no tilt.
+        let look = preview_target(centre, None);
+        assert_eq!(look, (0.0, 0.0));
+        let (body, head, pitch, tilt) = preview_pose(look, 0.0);
         assert!((body - 180.0).abs() < 1e-6, "body yaw {body}");
         assert!((head - 180.0).abs() < 1e-6, "head yaw {head}");
         assert_eq!((pitch, tilt), (0.0, 0.0));
-        // A touch spin turns the whole model around the vertical axis and keeps
-        // the head with the body.
-        let (body, head, pitch, tilt) = preview_pose(centre, centre, 90.0);
-        assert!((body - 270.0).abs() < 1e-6, "body yaw {body}");
-        assert_eq!((head, pitch, tilt), (body, 0.0, 0.0));
-        // A cursor to the right turns the player toward it, and the head follows
-        // the body instead of turning twice as far.
-        let (body, head, ..) = preview_pose(centre, (centre.0 + 20.0, centre.1), 0.0);
-        assert!(body < 180.0 && body > 150.0, "body yaw {body}");
-        assert_eq!(body, head);
-        // A cursor above tilts the model and nods the head the same way.
-        let (_, _, pitch, tilt) = preview_pose(centre, (centre.0, centre.1 - 20.0), 0.0);
-        assert!(pitch < 0.0 && tilt > 0.0);
+        assert_eq!(preview_target(centre, Some(centre)), (0.0, 0.0));
+        // A pointer to the right turns the head toward it; the body turns half
+        // as far. A pointer to the left turns the other way.
+        let right = preview_target(centre, Some((centre.0 + 20.0, centre.1)));
+        assert!(right.0 < 0.0 && right.0 > -40.0, "right {right:?}");
+        let left = preview_target(centre, Some((centre.0 - 20.0, centre.1)));
+        assert!(left.0 > 0.0 && left.0 < 40.0, "left {left:?}");
+        let (body, head, pitch, tilt) = preview_pose(right, 0.0);
+        assert!(body < 180.0 && body > head, "body {body}, head {head}");
+        assert_eq!(pitch, 0.0);
+        assert_eq!(tilt, 0.0);
+        // A pointer above looks up (negative pitch) and tilts the model.
+        let (_, pitch) = preview_target(centre, Some((centre.0, centre.1 - 20.0)));
+        assert!(pitch < 0.0, "pitch {pitch}");
+        let (_, _, pitch, tilt) = preview_pose((0.0, pitch), 0.0);
         assert_eq!(pitch, -tilt);
+        // A pointer far away stays within the natural turn and nod limits.
+        let (yaw, pitch) = preview_target(centre, Some((-10_000.0, -10_000.0)));
+        assert!(yaw.abs() <= PREVIEW_HEAD_YAW_LIMIT && pitch.abs() <= PREVIEW_PITCH_LIMIT);
+        // A manual spin turns the whole model around the vertical axis.
+        let (body, head, pitch, tilt) = preview_pose((0.0, 0.0), 90.0);
+        assert!((body - 270.0).abs() < 1e-6, "body yaw {body}");
+        assert!((head - 270.0).abs() < 1e-6, "head yaw {head}");
+        assert_eq!((pitch, tilt), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_inventory_preview_look_eases_smoothly_at_any_frame_rate() {
+        let target = PREVIEW_HEAD_YAW_LIMIT;
+        // One 60 fps frame moves only partway toward the target: no snap.
+        let first = preview_approach(0.0, target, 1.0 / 60.0);
+        assert!(first > 0.0 && first < target * 0.25, "first {first}");
+        // The same elapsed time gives the same position at small and big steps.
+        let mut fine = 0.0;
+        for _ in 0..100 {
+            fine = preview_approach(fine, target, 0.001);
+        }
+        let mut coarse = 0.0;
+        for _ in 0..10 {
+            coarse = preview_approach(coarse, target, 0.01);
+        }
+        assert!(
+            (fine - coarse).abs() < 1e-3,
+            "fine {fine} vs coarse {coarse}"
+        );
+        assert!(fine > 0.0 && fine < target);
+        // A long pause still moves only one smooth step, not a jump to target.
+        let after_pause = preview_approach(0.0, target, 10.0);
+        assert!(after_pause > 0.0 && after_pause < target, "{after_pause}");
+        // With no pointer, the target is the centre-facing direction and the
+        // look eases back toward it.
+        assert_eq!(preview_target((50.5, 43.0), None), (0.0, 0.0));
+        let back = preview_approach(target, 0.0, 1.0 / 60.0);
+        assert!(back > 0.0 && back < target, "back {back}");
     }
 
     #[test]

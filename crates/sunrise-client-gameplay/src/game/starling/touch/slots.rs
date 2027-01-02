@@ -7,11 +7,12 @@
 //! tapped or let go on the Destroy Item slot is destroyed, on a tab's grid of items goes back to
 //! the tab. With a stack picked (or a finger still on the half it held), a finger drawn across
 //! slots shares it out among them, as the mouse's drag does (QUICK_CRAFT). Stacks slide to where
-//! they went, and a finger on a slot's frame or just past it still means that slot. A finger
-//! dragged across the player turns it round. A finger that moves from a slot (nothing picked)
+//! they went, and a finger on a slot's frame or just past it still means that slot. A finger on
+//! the player turns the model toward it. A finger that moves from a slot (nothing picked)
 //! scrolls or drags as the pointer does elsewhere.
 use super::super::input_trace::InputOrigin;
 use super::super::{Screen, event_loop::EventLoopCtl};
+use crate::game::client_side::PreviewLook;
 use std::time::{Duration, Instant};
 use sunrise_client::{
     creative::Creative,
@@ -33,19 +34,6 @@ const DOUBLE_TAP: Duration = Duration::from_millis(350);
 const SLIDE: Duration = Duration::from_millis(150);
 /// How far from a slot's middle a finger still means it: half its 18-pixel cell and 2 beyond.
 const REACH: f32 = 11.0;
-/// Degrees the player turns for each GUI pixel a finger drags across it.
-/// Slower than 2.5 so small finger movements are not jumpy on a phone.
-const TURN: f32 = 1.6;
-/// Largest turn one movement event may add, in degrees, so a jump in touch
-/// coordinates never snaps the model around.
-const TURN_STEP_MAX: f32 = 14.0;
-
-/// The turn one finger movement adds, in degrees: `None` for jitter below a
-/// quarter of a GUI pixel.
-fn touch_spin_step(dx_gui: f32) -> Option<f32> {
-    (dx_gui.abs() >= 0.25).then(|| (-dx_gui * TURN).clamp(-TURN_STEP_MAX, TURN_STEP_MAX))
-}
-
 #[derive(Default)]
 pub(super) struct SlotTouch {
     /// The finger on a slot (or outside the window with a stack picked), not yet lifted or moved.
@@ -53,12 +41,8 @@ pub(super) struct SlotTouch {
     picked: Option<Picked>,
     /// Stacks sliding to the slots they went to.
     slides: Vec<Slide>,
-    /// The finger turning the player, and where it was last (window pixels).
-    turning: Option<(u64, f64)>,
     /// The finger drawing the pick across slots.
     spread: Option<Spread>,
-    /// How far the player was turned, in degrees.
-    spin: f32,
     /// This screen was open on the previous frame: the first frame of a newly
     /// opened inventory resets the preview to its centered starting orientation.
     active: bool,
@@ -146,64 +130,58 @@ impl crate::game::ClientGame<'_> {
         (ox + x0..ox + x1).contains(&x) && (oy + y0..oy + y1).contains(&y)
     }
 
-    /// How far a finger turned the inventory's player, in degrees, on any touch
-    /// screen (Virtual Mouse included). The preview then faces the centre of its
-    /// box until a finger drags it.
-    pub(in crate::game) fn player_spin(&self) -> Option<f32> {
-        self.has_touch().then_some(self.client.touch.slots.spin)
-    }
-
-    /// Resets the inventory player preview to its default facing direction.
+    /// Resets the inventory player preview to its default center-facing look.
     /// Called when the inventory opens, never while it stays open.
     pub(in crate::game) fn reset_inventory_player_view(&mut self) {
-        self.client.touch.slots.spin = 0.0;
-        self.client.touch.slots.turning = None;
+        self.client.preview_look.set(PreviewLook::default());
     }
 
-    /// Follows a finger dragging the inventory's player, or starts that drag
-    /// when it lands on the preview box. Works in direct touch and Virtual
-    /// Mouse mode, and never takes a touch from a slot or another control.
+    /// Clears the finger that was driving the inventory player preview.
+    fn clear_preview_finger(&mut self) {
+        let mut look = self.client.preview_look.get();
+        if look.finger.take().is_some() {
+            self.client.preview_look.set(look);
+        }
+    }
+
+    /// A window position as the interface point (GUI pixels) the preview uses.
+    fn touch_gui_position(&self, p: PhysicalPosition<f64>) -> (f32, f32) {
+        let batch = self.touch_gui_batch();
+        self.interface_point([p.x as f32, p.y as f32], batch.scale)
+    }
+
+    /// Follows a finger on the inventory's player preview: the player looks
+    /// toward the finger's position, and eases back to center when the finger
+    /// lifts or leaves the preview. Works in direct touch and Virtual Mouse
+    /// mode, and never takes a touch from a slot or another control.
     pub(in crate::game) fn player_preview_touch(&mut self, t: &Touch) -> bool {
         if self.client.inventory_quick_controls.overlay_open() {
-            if self
-                .client
-                .touch
-                .slots
-                .turning
-                .is_some_and(|(id, _)| id == t.id)
-            {
-                self.client.touch.slots.turning = None;
-            }
+            self.clear_preview_finger();
             return false;
         }
         if !self.slot_touch_screen() {
             return false;
         }
-        if let Some((finger, last)) = self.client.touch.slots.turning
-            && finger == t.id
-        {
-            let scale = f64::from(self.touch_gui_batch().scale);
-            // A rightward drag lowers the yaw (`mob_preview` adds the spin to
-            // the body's yaw), so the model's front follows the finger. Clamp
-            // each step so a coordinate jump never snaps the model, and ignore
-            // tiny jitter.
-            let dx = ((t.location.x - last) / scale) as f32;
-            if let Some(step) = touch_spin_step(dx) {
-                self.client.touch.slots.spin += step;
+        let mut look = self.client.preview_look.get();
+        if let Some((finger, _)) = look.finger {
+            if finger != t.id {
+                return false;
             }
-            self.client.touch.slots.turning = match t.phase {
+            let point = self.touch_gui_position(t.location);
+            look.finger = match t.phase {
                 TouchPhase::Ended | TouchPhase::Cancelled => None,
-                _ => Some((finger, t.location.x)),
+                _ => Some((finger, point)),
             };
+            self.client.preview_look.set(look);
             return true;
         }
         if t.phase == TouchPhase::Started
             && self.client.touch.slots.down.is_none()
-            && self.client.touch.slots.turning.is_none()
             && self.client.touch.slots.spread.is_none()
             && self.touch_on_player(t.location)
         {
-            self.client.touch.slots.turning = Some((t.id, t.location.x));
+            look.finger = Some((t.id, self.touch_gui_position(t.location)));
+            self.client.preview_look.set(look);
             return true;
         }
         false
@@ -267,7 +245,7 @@ impl crate::game::ClientGame<'_> {
         if self.client.inventory_quick_controls.overlay_open() {
             self.client.touch.slots.down = None;
             self.client.touch.slots.spread = None;
-            self.client.touch.slots.turning = None;
+            self.clear_preview_finger();
             return false;
         }
         if self.player_preview_touch(t) {
@@ -276,7 +254,7 @@ impl crate::game::ClientGame<'_> {
         match t.phase {
             TouchPhase::Started => {
                 if self.client.touch.slots.down.is_some()
-                    || self.client.touch.slots.turning.is_some()
+                    || self.client.preview_look.get().finger.is_some()
                     || self.client.touch.slots.spread.is_some()
                 {
                     return true;
@@ -401,12 +379,12 @@ impl crate::game::ClientGame<'_> {
     ) {
         if !self.slot_touch_screen() {
             self.client.touch.slots = SlotTouch::default();
+            self.clear_preview_finger();
             return;
         }
         if !self.client.touch.slots.active {
             self.client.touch.slots.active = true;
-            self.client.touch.slots.spin = 0.0;
-            self.client.touch.slots.turning = None;
+            self.reset_inventory_player_view();
         }
         let Some(down) = &self.client.touch.slots.down else {
             return;
@@ -941,25 +919,5 @@ impl crate::game::ClientGame<'_> {
                     .map(move |part| (part, colour))
             })
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod preview_turn_tests {
-    use super::touch_spin_step;
-
-    #[test]
-    fn dragging_right_turns_the_player_and_large_jumps_are_clamped() {
-        // Dragging right lowers the yaw so the model's front follows the finger.
-        let right = touch_spin_step(2.0).expect("two pixels turn the model");
-        assert!(right < 0.0 && (right + 3.2).abs() < 1e-6, "{right}");
-        let left = touch_spin_step(-2.0).expect("left turns the other way");
-        assert!(left > 0.0 && (left - 3.2).abs() < 1e-6, "{left}");
-        // A coordinate jump turns no more than one step, so it cannot snap round.
-        assert_eq!(touch_spin_step(400.0), Some(-14.0));
-        assert_eq!(touch_spin_step(-400.0), Some(14.0));
-        // Tiny finger jitter changes nothing.
-        assert_eq!(touch_spin_step(0.24), None);
-        assert_eq!(touch_spin_step(-0.24), None);
     }
 }

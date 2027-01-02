@@ -1275,6 +1275,19 @@ pub(in crate::game) enum ParentScreen {
     Mod(String),
 }
 
+/// Smoothed look of the player preview in the inventory (`perspective.rs`).
+/// Angles are offsets from facing the viewer, in degrees: `yaw` turns the
+/// head (the body turns half as far), `pitch` nods it.
+#[derive(Clone, Copy, Default)]
+pub(in crate::game) struct PreviewLook {
+    pub yaw: f32,
+    pub pitch: f32,
+    /// The finger driving the preview look, and where it is in GUI pixels.
+    pub finger: Option<(u64, (f32, f32))>,
+    /// When the look was last updated, for frame-rate independent smoothing.
+    pub at: Option<std::time::Instant>,
+}
+
 #[cfg(feature = "client")]
 pub struct ClientState {
     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
@@ -1414,6 +1427,8 @@ pub struct ClientState {
     pub(in crate::game::client_side) right_click_emulation:
         sunrise_client_input::mouse::RightClickEmulation,
     pub cursor: (f32, f32),
+    /// Smoothed look of the inventory player preview (`perspective.rs`).
+    pub(in crate::game) preview_look: std::cell::Cell<PreviewLook>,
     /// The window pointer sample; frames and input project it at the current GUI size.
     pub window_cursor: Option<sunrise_client::window::PointerSample>,
     pub(in crate::game::client_side) window_pointer_space:
@@ -2259,6 +2274,7 @@ impl ClientState {
             drag_button: None,
             right_click_emulation: Default::default(),
             cursor: (0.0, 0.0),
+            preview_look: std::cell::Cell::new(PreviewLook::default()),
             window_cursor: None,
             window_pointer_space: std::cell::OnceCell::new(),
             cursor_icon: sunrise_client::widgets::Cursor::Arrow,
